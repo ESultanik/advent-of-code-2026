@@ -1,4 +1,6 @@
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from aoc2026.utils.disjoint_set import DisjointSet
 
@@ -47,3 +49,36 @@ def test_find_missing_item_raises() -> None:
 def test_union_across_disjoint_sets_raises() -> None:
     with pytest.raises(ValueError, match="same disjoint set"):
         DisjointSet[int]().add(1).union(DisjointSet[int]().add(2))
+
+
+def test_union_through_stale_subset_keeps_earlier_merges() -> None:
+    sets = DisjointSet[int]()
+    one, two, three, four = (sets.add(i) for i in range(1, 5))
+    three.union(four)
+    one.union(two)
+    two.union(three)  # 2 is no longer the root of its set
+    assert sorted(sorted(subset) for subset in sets) == [[1, 2, 3, 4]]
+    assert sets.find(1) == sets.find(4)
+
+
+ITEMS = range(8)
+
+
+@given(st.lists(st.tuples(st.sampled_from(ITEMS), st.sampled_from(ITEMS)), max_size=20))
+def test_stale_subsets_match_partition_model(pairs: list[tuple[int, int]]) -> None:
+    sets = DisjointSet[int]()
+    handles = {item: sets.add(item) for item in ITEMS}
+    model = {item: frozenset({item}) for item in ITEMS}
+    for a, b in pairs:
+        handles[a].union(handles[b])
+        merged = model[a] | model[b]
+        for item in merged:
+            model[item] = merged
+
+    assert {frozenset(subset) for subset in sets} == set(model.values())
+    for item, handle in handles.items():
+        assert set(handle) == model[item]
+        assert len(handle) == len(model[item])
+        assert handle == sets.find(item)
+        assert hash(handle) == hash(sets.find(item))
+        assert all((other in handle) == (other in model[item]) for other in ITEMS)
