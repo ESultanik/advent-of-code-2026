@@ -34,7 +34,9 @@ class Subset(Generic[T], Set[T]):
                 yield item
 
     def __len__(self) -> int:
-        return sum(1 for item in self.disjoint_set.parents.keys() if self.disjoint_set[item] == self)
+        return sum(
+            1 for item in self.disjoint_set.parents.keys() if self.disjoint_set[item] == self
+        )
 
     def __contains__(self, item: T) -> bool:
         return self.disjoint_set[item] == self
@@ -43,7 +45,11 @@ class Subset(Generic[T], Set[T]):
         return hash(self.item)
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, Subset) and self.disjoint_set == other.disjoint_set and self.item == other.item
+        return (
+            isinstance(other, Subset)
+            and self.disjoint_set == other.disjoint_set
+            and self.item == other.item
+        )
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.item!r})"

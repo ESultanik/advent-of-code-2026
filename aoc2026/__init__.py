@@ -23,7 +23,9 @@ class Example(Generic[T]):
 
 
 class Challenge(Generic[T]):
-    def __init__(self, day: int, part: int, func: Callable[[Path], T], examples: Iterable[Example[T]] = ()):
+    def __init__(
+        self, day: int, part: int, func: Callable[[Path], T], examples: Iterable[Example[T]] = ()
+    ):
         self.day: int = day
         self.part: int = part
         self.func: Callable[[Path], T] = func
@@ -40,8 +42,10 @@ class Challenge(Generic[T]):
             tmpfile.close()
             result = self.func(Path(tmpfile.name), **example.kwargs)
             if result != example.result:
-                raise ValueError(f"Day {self.day} Part {self.part} {self.func.__name__}: example "
-                                 f"expected {example.result!r} but got {result!r}")
+                raise ValueError(
+                    f"Day {self.day} Part {self.part} {self.func.__name__}: example "
+                    f"expected {example.result!r} but got {result!r}"
+                )
         finally:
             Path(tmpfile.name).unlink()
 
@@ -121,7 +125,11 @@ class SingleParamChallengeWrapper(Generic[T], ChallengeWrapper, ABC):
 class PathWrapper(SingleParamChallengeWrapper[str | Path]):
     @classmethod
     def validate(cls, param: Parameter) -> bool:
-        return param.name == "path" or param.annotation is Path or (param.annotation is str and param.name != "data")
+        return (
+            param.name == "path"
+            or param.annotation is Path
+            or (param.annotation is str and param.name != "data")
+        )
 
     def convert(self, path: Path) -> str | Path:
         if self.param.annotation is str:
@@ -162,7 +170,9 @@ def challenge(day: int, part: int | None = None):
     if part is None:
         part = len(existing_day)
     elif part in existing_day:
-        raise ValueError(f"Day {day} part {part} is already assigned to {existing_day[part].__name__}")
+        raise ValueError(
+            f"Day {day} part {part} is already assigned to {existing_day[part].__name__}"
+        )
     global _last_day
     _last_day = day
 
@@ -182,32 +192,35 @@ def challenge(day: int, part: int | None = None):
 _last_example: str | None = None
 
 
-def example(input_str: str, result: T, skip: bool = False, **kwargs) -> Callable[[Challenge[T]], Challenge[T]]:
+def example(
+    input_str: str, result: T, skip: bool = False, **kwargs
+) -> Callable[[Challenge[T]], Challenge[T]]:
     global _last_example
     _last_example = input_str
 
     def wrapper(func: Challenge[T]) -> Challenge[T]:
         if not isinstance(func, Challenge):
-            raise TypeError(f"@example can only be used on a Challenge"
-                            f"or a function annotated with @challenge, not {func!r}")
-        func.examples = [Example(input_str=input_str, result=result, skip=skip, **kwargs)] + func.examples
+            raise TypeError(
+                f"@example can only be used on a Challenge"
+                f"or a function annotated with @challenge, not {func!r}"
+            )
+        func.examples = [
+            Example(input_str=input_str, result=result, skip=skip, **kwargs)
+        ] + func.examples
         return func
 
     return wrapper
 
 
 def regex(
-        pattern: re.Pattern | str
+    pattern: re.Pattern | str,
 ) -> Callable[[Callable[[list[re.Match | None]], T]], Callable[[list[str]], T]]:
     if isinstance(pattern, str):
         pattern = re.compile(pattern=pattern)
 
     def wrapper(func: Callable[[list[re.Match[str] | None]], T]) -> Callable[[list[str]], T]:
         def converter(lines: list[str]) -> T:
-            return func([
-                pattern.match(line)
-                for line in lines
-            ])
+            return func([pattern.match(line) for line in lines])
 
         return converter
 
@@ -221,7 +234,9 @@ def next_part(result: T, skip: bool = False, **kwargs) -> Callable[[Challenge[T]
         raise ValueError("@next_part can only be used after a previous @challenge")
 
     def wrapper(func: Callable[[Any], T]) -> Challenge[T]:
-        return example(_last_example, result=result, skip=skip, **kwargs)(challenge(day=_last_day)(func))
+        return example(_last_example, result=result, skip=skip, **kwargs)(
+            challenge(day=_last_day)(func)
+        )
 
     return wrapper
 
@@ -230,7 +245,7 @@ challenge.next: Callable[[Challenge[T]], Challenge[T]] = next_part
 
 # Automatically load all modules in the `aoc2023` package
 package_dir = Path(__file__).resolve().parent
-for (_, module_name, _) in iter_modules([str(package_dir)]):  # type: ignore
+for _, module_name, _ in iter_modules([str(package_dir)]):  # type: ignore
     # import the module and iterate through its attributes
     if module_name != "__main__":
         module = import_module(f"{__name__}.{module_name}")

@@ -55,7 +55,8 @@ from operator import itemgetter
 from aoc2026 import challenge, example
 
 
-@example("""\
+@example(
+    """\
 57
 57
 55
@@ -77,11 +78,14 @@ from aoc2026 import challenge, example
 43
 43
 76
-""", result=186276)
+""",
+    result=186276,
+)
 @challenge(day=1)
 def product(lines: list[str]) -> int:
     numbers: list[int] = [int(line) for line in lines]
     return prod((n for n, _ in Counter(numbers).most_common(3)))
+
 
 """
 --- Part Two ---

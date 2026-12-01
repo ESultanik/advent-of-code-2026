@@ -25,23 +25,48 @@ def validate(challenge: Challenge) -> bool:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Evan Sultanik's Advent of Code Solutions")
 
-    parser.add_argument("INPUT", type=Path, nargs="?", default=Path("-"),
-                        help="path to the input file (default is STDIN)")
+    parser.add_argument(
+        "INPUT",
+        type=Path,
+        nargs="?",
+        default=Path("-"),
+        help="path to the input file (default is STDIN)",
+    )
     challenge_group = parser.add_mutually_exclusive_group(required=True)
-    challenge_group.add_argument("--day", "-d", type=int, choices=sorted(CHALLENGES.keys()),
-                                 help="the day number")
-    challenge_group.add_argument("--list", "-l", action="store_true", help="list all available challenges")
-    challenge_group.add_argument("--latest", action="store_true",
-                                 help="run the latest part of the latest challenge; if no input is provided and an "
-                                      "associated `day#.txt` is available, use that as input")
-    challenge_group.add_argument("--validate", "-v", action="store_true",
-                                 help="validate a challenge by running any and all examples")
-    parser.add_argument("--part", "-p", type=int, default=-1, help="the part of the challenge to run; if "
-                                                                   "the part is negative, then all parts for the given "
-                                                                   "day will be run (default=-1)")
-    parser.add_argument("--output", "-o", type=str,
-                        help="path to the output file, or '-' for STDOUT (the default)",
-                        default="-")
+    challenge_group.add_argument(
+        "--day", "-d", type=int, choices=sorted(CHALLENGES.keys()), help="the day number"
+    )
+    challenge_group.add_argument(
+        "--list", "-l", action="store_true", help="list all available challenges"
+    )
+    challenge_group.add_argument(
+        "--latest",
+        action="store_true",
+        help="run the latest part of the latest challenge; if no input is provided and an "
+        "associated `day#.txt` is available, use that as input",
+    )
+    challenge_group.add_argument(
+        "--validate",
+        "-v",
+        action="store_true",
+        help="validate a challenge by running any and all examples",
+    )
+    parser.add_argument(
+        "--part",
+        "-p",
+        type=int,
+        default=-1,
+        help="the part of the challenge to run; if "
+        "the part is negative, then all parts for the given "
+        "day will be run (default=-1)",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        type=str,
+        help="path to the output file, or '-' for STDOUT (the default)",
+        default="-",
+    )
 
     args = parser.parse_args()
 

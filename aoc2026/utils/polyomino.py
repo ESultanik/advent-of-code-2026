@@ -33,7 +33,7 @@ class Polyomino:
     instance_id: int = 0  # For multiple copies of same shape
 
     @classmethod
-    def from_pattern(cls, pattern: str, shape_id: int = -1, coord_char: str = '#') -> Self:
+    def from_pattern(cls, pattern: str, shape_id: int = -1, coord_char: str = "#") -> Self:
         """Parse a polyomino from a visual pattern string."""
         cells: set[Coord] = set()
         for y, line in enumerate(pattern.strip().split("\n")):
@@ -99,9 +99,7 @@ class Polyomino:
 
     def with_instance_id(self, instance_id: int) -> Self:
         """Return a copy with a different instance ID."""
-        return Polyomino(
-            cells=self.cells, shape_id=self.shape_id, instance_id=instance_id
-        )
+        return Polyomino(cells=self.cells, shape_id=self.shape_id, instance_id=instance_id)
 
     @property
     def width(self) -> int:
