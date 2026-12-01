@@ -1,0 +1,31 @@
+[project]
+name = "aoc2026"
+version = "0.0.1"
+description = "Evan Sultanik's Advent of Code 2026 Solutions."
+authors = [
+    {name = "Evan Sultanik", email="evan@sultanik.com"},
+]
+license = {file = "LICENSE"}
+readme = "README.md"
+requires-python = ">=3.14"
+
+keywords = ["puzzles"]
+
+dependencies = [
+    "intervaltree~=3.1.0",
+    "python-sat~=1.8.dev24",
+    "rich~=14.2.0",
+    "z3-solver~=4.15.4.0"
+]
+
+[project.urls]
+homepage = "https://github.com/ESultanik/advent-of-code-2026"
+documentation = "https://github.com/ESultanik/advent-of-code-2026"
+repository = "https://github.com/ESultanik/advent-of-code-2026"
+
+[project.scripts]
+aoc2025 = "aoc2026.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
