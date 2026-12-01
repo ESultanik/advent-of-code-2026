@@ -24,7 +24,7 @@ documentation = "https://github.com/ESultanik/advent-of-code-2026"
 repository = "https://github.com/ESultanik/advent-of-code-2026"
 
 [project.scripts]
-aoc2025 = "aoc2026.__main__:main"
+aoc2026 = "aoc2026.__main__:main"
 
 [build-system]
 requires = ["hatchling"]
