@@ -1,22 +1,22 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Self
 
 
-@dataclass(frozen=True, slots=True, unsafe_hash=True)
+@dataclass(frozen=True, slots=True)
 class Coord:
     """An immutable 2D coordinate."""
 
     x: int
     y: int
 
-    def __add__(self, other: Self) -> Self:
+    def __add__(self, other: Coord) -> Coord:
         return Coord(self.x + other.x, self.y + other.y)
 
-    def rotate_cw(self) -> Self:
+    def rotate_cw(self) -> Coord:
         """Rotate 90° clockwise around origin."""
         return Coord(-self.y, self.x)
 
-    def flip_horizontal(self) -> Self:
+    def flip_horizontal(self) -> Coord:
         """Flip horizontally (mirror over Y axis)."""
         return Coord(-self.x, self.y)
 
@@ -48,32 +48,20 @@ class Polyomino:
             return self
         min_x = min(c.x for c in self.cells)
         min_y = min(c.y for c in self.cells)
-        offset = Coord(-min_x, -min_y)
-        return Polyomino(
-            cells=frozenset(c + offset for c in self.cells),
-            shape_id=self.shape_id,
-            instance_id=self.instance_id,
-        )
+        return self.translate(Coord(-min_x, -min_y))
 
     def rotate_cw(self) -> Self:
         """Return a new polyomino rotated 90° clockwise."""
-        return Polyomino(
-            cells=frozenset(c.rotate_cw() for c in self.cells),
-            shape_id=self.shape_id,
-            instance_id=self.instance_id,
-        )._normalize()
+        return replace(self, cells=frozenset(c.rotate_cw() for c in self.cells))._normalize()
 
     def flip_horizontal(self) -> Self:
         """Return a new polyomino flipped horizontally."""
-        return Polyomino(
-            cells=frozenset(c.flip_horizontal() for c in self.cells),
-            shape_id=self.shape_id,
-            instance_id=self.instance_id,
-        )._normalize()
+        cells = frozenset(c.flip_horizontal() for c in self.cells)
+        return replace(self, cells=cells)._normalize()
 
     def all_orientations(self) -> set[Self]:
         """Generate all unique orientations (rotations and reflections)."""
-        orientations: set[Polyomino] = set()
+        orientations: set[Self] = set()
         current = self
 
         # 4 rotations
@@ -87,19 +75,15 @@ class Polyomino:
             orientations.add(current)
             current = current.rotate_cw()
 
-        return orientations  # type: ignore[return-value]
+        return orientations
 
     def translate(self, offset: Coord) -> Self:
         """Return a new polyomino translated by offset."""
-        return Polyomino(
-            cells=frozenset(c + offset for c in self.cells),
-            shape_id=self.shape_id,
-            instance_id=self.instance_id,
-        )
+        return replace(self, cells=frozenset(c + offset for c in self.cells))
 
     def with_instance_id(self, instance_id: int) -> Self:
         """Return a copy with a different instance ID."""
-        return Polyomino(cells=self.cells, shape_id=self.shape_id, instance_id=instance_id)
+        return replace(self, instance_id=instance_id)
 
     @property
     def width(self) -> int:
@@ -112,15 +96,3 @@ class Polyomino:
     @property
     def area(self) -> int:
         return len(self.cells)
-
-    def __hash__(self) -> int:
-        return hash((self.cells, self.shape_id, self.instance_id))
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Polyomino):
-            return NotImplemented
-        return (
-            self.cells == other.cells
-            and self.shape_id == other.shape_id
-            and self.instance_id == other.instance_id
-        )
