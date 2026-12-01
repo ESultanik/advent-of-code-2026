@@ -1,10 +1,9 @@
-from collections.abc import Collection, Hashable, Set
-from typing import Generic, TypeVar
+from collections.abc import Collection, Hashable, Iterator
+from collections.abc import Set as AbstractSet
+from typing import cast, override
 
-T = TypeVar("T", bound="Hashable")
 
-
-class Subset(Generic[T], Set[T]):
+class Subset[T: Hashable](AbstractSet[T]):
     def __init__(self, disjoint_set: DisjointSet[T], item: T) -> None:
         self.disjoint_set: DisjointSet[T] = disjoint_set
         self.item: T = item
@@ -28,22 +27,26 @@ class Subset(Generic[T], Set[T]):
             self.disjoint_set.add(item)
         return self.union(self.disjoint_set[item])
 
+    @override
     def __iter__(self) -> Iterator[T]:
-        for item in self.disjoint_set.parents.keys():
+        for item in self.disjoint_set.parents:
             if item in self:
                 yield item
 
+    @override
     def __len__(self) -> int:
-        return sum(
-            1 for item in self.disjoint_set.parents.keys() if self.disjoint_set[item] == self
-        )
+        return sum(1 for item in self.disjoint_set.parents if self.disjoint_set[item] == self)
 
-    def __contains__(self, item: T) -> bool:
-        return self.disjoint_set[item] == self
+    @override
+    def __contains__(self, item: object) -> bool:
+        # Membership in the disjoint set guarantees that item is a T.
+        return item in self.disjoint_set and self.disjoint_set[cast(T, item)] == self
 
+    @override
     def __hash__(self) -> int:
         return hash(self.item)
 
+    @override
     def __eq__(self, other: object) -> bool:
         return (
             isinstance(other, Subset)
@@ -51,21 +54,25 @@ class Subset(Generic[T], Set[T]):
             and self.item == other.item
         )
 
+    @override
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.item!r})"
 
 
-class DisjointSet(Generic[T], Collection[Subset[T]]):
-    def __init__(self):
+class DisjointSet[T: Hashable](Collection[Subset[T]]):
+    def __init__(self) -> None:
         self.parents: dict[T, T] = {}
         self.ranks: dict[T, int] = {}
 
+    @override
     def __len__(self) -> int:
         return sum(1 for item, parent in self.parents.items() if item is parent)
 
-    def __contains__(self, item: T) -> bool:
+    @override
+    def __contains__(self, item: object) -> bool:
         return item in self.parents
 
+    @override
     def __iter__(self) -> Iterator[Subset[T]]:
         for item, parent in self.parents.items():
             if item is parent:
