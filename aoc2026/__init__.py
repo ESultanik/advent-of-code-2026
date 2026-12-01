@@ -8,7 +8,7 @@ from inspect import Parameter, Signature, isabstract
 from pathlib import Path
 from pkgutil import iter_modules
 from tempfile import NamedTemporaryFile
-from typing import Any, ClassVar, Self, override
+from typing import Any, ClassVar, Self, get_origin, override
 
 
 class Example[T]:
@@ -141,7 +141,8 @@ class LinesWrapper(SingleParamChallengeWrapper[list[str]]):
     @classmethod
     @override
     def validate(cls, param: Parameter) -> bool:
-        return param.name == "lines" or param.annotation is list or param.annotation == [str]
+        annotation = param.annotation
+        return param.name == "lines" or annotation is list or get_origin(annotation) is list
 
 
 class DataWrapper(SingleParamChallengeWrapper[str]):
@@ -152,7 +153,7 @@ class DataWrapper(SingleParamChallengeWrapper[str]):
     @classmethod
     @override
     def validate(cls, param: Parameter) -> bool:
-        return param.name == "data" and (param.annotation is None or param.annotation is str)
+        return param.name == "data" and param.annotation in (Parameter.empty, str)
 
 
 _last_day: int | None = None
