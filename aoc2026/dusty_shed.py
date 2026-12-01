@@ -47,7 +47,10 @@ Analyze your list of IDs. What do you get if you multiply together the three IDs
 """
 
 from collections import Counter
+import heapq
 from math import prod
+from operator import itemgetter
+from typing import Iterable
 
 from . import challenge, example
 
@@ -78,3 +81,28 @@ from . import challenge, example
 def product(lines: list[str]) -> int:
     numbers: list[int] = [int(line) for line in lines]
     return prod((n for n, _ in Counter(numbers).most_common(3)))
+
+"""
+--- Part Two ---
+That worked perfectly! The Elves quickly locate all the contraptions, apparatuses, and gizmos they need.
+
+While they're loaded onto the train, you go to help the Elves looking for the remaining three types of things they need: thingamabobs, thingamajigs, and screws. One of the Elves vaguely recalls her grandfather complaining about how he had to walk all the way across the shed every time he needed a thingamajig, thingamabob, or a screw, since there were always so few containers of each.
+
+This time, you'll need to identify the three least common IDs in the list. In the example list above, the three least common IDs are 45, 78, and 55; these multiply together to produce 193050.
+
+Analyze your list of IDs again. What do you get if you multiply together the three IDs which appear least often?
+"""
+
+
+def least_common(items: Iterable[int], n: int) -> list[int]:
+    """List the n least common elements"""
+
+    counter = Counter(items)
+
+    return [i for i, _ in heapq.nsmallest(n, counter.items(), key=itemgetter(1))]
+
+
+@challenge.next(result=193050)
+def least_common_product(lines: list[str]) -> int:
+    numbers: list[int] = [int(line) for line in lines]
+    return prod(least_common(numbers, n=3))
