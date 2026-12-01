@@ -46,8 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
     challenge_group.add_argument(
         "--latest",
         action="store_true",
-        help="run the latest part of the latest challenge; if no input is provided and an "
-        "associated `day#.txt` is available, use that as input",
+        help="run the latest part of the latest challenge; if no input is provided, read "
+        "`day#.txt` or `inputs/day#.txt`; if neither exists, validate the part's examples, "
+        "or read STDIN if it has none",
     )
     challenge_group.add_argument(
         "--validate",
@@ -105,8 +106,9 @@ def run_latest(infile: Path, output: str) -> int:
     part = max(CHALLENGES[day])
     latest = CHALLENGES[day][part]
     if infile.name == "-":
-        default_input = Path(f"day{day}.txt")
-        if default_input.exists():
+        candidates = [Path(f"day{day}.txt"), Path("inputs", f"day{day}.txt")]
+        default_input = next((path for path in candidates if path.exists()), None)
+        if default_input is not None:
             sys.stderr.write(f"Using input {default_input!s}\n")
             infile = default_input
         elif latest.examples:
@@ -152,7 +154,7 @@ def run_parts(day: int, parts: list[Part], infile: Path, output: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    args = build_parser().parse_args()
+    args = build_parser().parse_args(argv)
     if args.list:
         return list_challenges()
     if args.validate:
