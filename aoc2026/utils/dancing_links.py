@@ -1,4 +1,5 @@
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import closing
 
 
 class Node:
@@ -131,12 +132,29 @@ class DancingLinks[T]:
 
         return best_col
 
-    def solve(self, *, find_all: bool = False) -> Iterator[list[T]]:
-        """
-        Solve the exact cover problem using Algorithm X.
+    def _cover_row(self, row_node: Node) -> None:
+        """Cover every other column in row_node's row."""
+        node = row_node.right
+        while node is not row_node:
+            self._cover(node.column)
+            node = node.right
 
-        Yields solutions as lists of row data.
-        If find_all is False, stops after first solution.
+    def _uncover_row(self, row_node: Node) -> None:
+        """Uncover the columns that _cover_row covered, in reverse order."""
+        node = row_node.left
+        while node is not row_node:
+            self._uncover(node.column)
+            node = node.left
+
+    def solve(self) -> Generator[list[T]]:
+        """Solve the exact cover problem using Algorithm X.
+
+        The matrix is partially covered while the iterator is suspended, so finish or close
+        it before you solve or change the matrix again. Closing the iterator early, or letting
+        it be garbage collected, restores the matrix.
+
+        Yields:
+            Each solution, as a list of row data.
         """
         solution_stack: list[int] = []
 
@@ -153,37 +171,23 @@ class DancingLinks[T]:
                 return
 
             self._cover(col)
-
-            row_node = col.down
-            while row_node is not col:
-                solution_stack.append(row_node.row_id)
-
-                # Cover all other columns in this row
-                node = row_node.right
-                while node is not row_node:
-                    self._cover(node.column)
-                    node = node.right
-
-                yield from search()
-
-                if not find_all and solution_stack:
-                    # Check if we already yielded (hacky but works)
-                    pass
-
-                solution_stack.pop()
-
-                # Uncover in reverse order
-                node = row_node.left
-                while node is not row_node:
-                    self._uncover(node.column)
-                    node = node.left
-
-                row_node = row_node.down
-
-            self._uncover(col)
+            try:
+                row_node = col.down
+                while row_node is not col:
+                    solution_stack.append(row_node.row_id)
+                    self._cover_row(row_node)
+                    try:
+                        yield from search()
+                    finally:
+                        self._uncover_row(row_node)
+                        solution_stack.pop()
+                    row_node = row_node.down
+            finally:
+                self._uncover(col)
 
         yield from search()
 
     def has_solution(self) -> bool:
         """Check if at least one solution exists."""
-        return next(self.solve(), None) is not None
+        with closing(self.solve()) as solutions:
+            return next(solutions, None) is not None

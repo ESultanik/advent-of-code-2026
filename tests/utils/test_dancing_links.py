@@ -63,3 +63,22 @@ def test_add_row_returns_sequential_ids() -> None:
     assert matrix.add_row(["A"], "first") == 0
     assert matrix.add_row(["A"], "second") == 1
     assert matrix.rows == {0: "first", 1: "second"}
+
+
+def test_has_solution_leaves_matrix_intact() -> None:
+    matrix = knuth_example()
+    assert matrix.has_solution()
+    assert solution_sets(matrix) == {frozenset({"r1", "r4", "r5"})}
+
+
+def test_stopping_after_first_solution_leaves_matrix_intact() -> None:
+    matrix = DancingLinks[str]()
+    matrix.add_column("A")
+    matrix.add_column("B")
+    matrix.add_row(["A"], "a")
+    matrix.add_row(["B"], "b")
+    matrix.add_row(["A", "B"], "ab")
+    solutions = matrix.solve()
+    assert next(solutions)
+    solutions.close()
+    assert solution_sets(matrix) == {frozenset({"a", "b"}), frozenset({"ab"})}
