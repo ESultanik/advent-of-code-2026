@@ -1,13 +1,14 @@
-from abc import ABC, abstractmethod
-from functools import wraps
 import inspect
-from inspect import isabstract, Parameter, Signature
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterable
+from functools import wraps
 from importlib import import_module
+from inspect import Parameter, Signature, isabstract
 from pathlib import Path
 from pkgutil import iter_modules
-import re
 from tempfile import NamedTemporaryFile
-from typing import Any, Callable, Generic, Iterable, List, TypeVar
+from typing import Any, Generic, Self, TypeVar
 
 C = TypeVar("C", bound="ChallengeWrapper")
 T = TypeVar("T")
@@ -57,7 +58,7 @@ CHALLENGES: dict[int, dict[int, Challenge[Any]]] = {}
 
 
 class ChallengeWrapper(ABC):
-    wrappers: list[type["ChallengeWrapper"]]
+    wrappers: list[type[ChallengeWrapper]]
 
     def __init__(self, func: Callable[..., Any], signature: Signature):
         self.func: Callable[..., Any] = func
@@ -66,9 +67,7 @@ class ChallengeWrapper(ABC):
     def __init_subclass__(cls, **kwargs):
         if isabstract(cls):
             return
-        if not hasattr(ChallengeWrapper, "wrappers"):
-            setattr(ChallengeWrapper, "wrappers", [])
-        elif ChallengeWrapper.wrappers is None:
+        if not hasattr(ChallengeWrapper, "wrappers") or ChallengeWrapper.wrappers is None:
             ChallengeWrapper.wrappers = []
         ChallengeWrapper.wrappers.append(cls)
 
@@ -104,7 +103,7 @@ class SingleParamChallengeWrapper(Generic[T], ChallengeWrapper, ABC):
         raise NotImplementedError()
 
     @classmethod
-    def wrap(cls: type[C], func: Callable[..., Any], signature: Signature) -> C | None:
+    def wrap(cls, func: Callable[..., Any], signature: Signature) -> Self | None:
         required_args = [
             param
             for param in signature.parameters.values()
@@ -138,8 +137,7 @@ class LinesWrapper(SingleParamChallengeWrapper[list[str]]):
 
     @classmethod
     def validate(cls, param: Parameter) -> bool:
-        return param.name == "lines" or param.annotation is List or param.annotation is list \
-            or param.annotation == [str]
+        return param.name == "lines" or param.annotation is list or param.annotation == [str]
 
 
 class DataWrapper(SingleParamChallengeWrapper[str]):

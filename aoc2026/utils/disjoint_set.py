@@ -1,5 +1,5 @@
-from collections.abc import Collection, Set
-from typing import Generic, Hashable, TypeVar
+from collections.abc import Collection, Hashable, Set
+from typing import Generic, TypeVar
 
 T = TypeVar("T", bound="Hashable")
 

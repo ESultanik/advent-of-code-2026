@@ -1,7 +1,8 @@
 from __future__ import annotations
-from collections.abc import Iterable
+
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Iterator, Self
+from typing import Self
 
 
 @dataclass(slots=True)

@@ -1,6 +1,6 @@
 import sys
 
-from .cli import main as cli_main
+from aoc2026.cli import main as cli_main
 
 
 def main():

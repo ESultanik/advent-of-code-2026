@@ -46,13 +46,14 @@ In this list, the three most common IDs are 76, 57, and 43. Surely, these are th
 Analyze your list of IDs. What do you get if you multiply together the three IDs which appear most often?
 """
 
-from collections import Counter
 import heapq
+from collections import Counter
+from collections.abc import Iterable
 from math import prod
 from operator import itemgetter
-from typing import Iterable
 
-from . import challenge, example
+from aoc2026 import challenge, example
+
 
 @example("""\
 57

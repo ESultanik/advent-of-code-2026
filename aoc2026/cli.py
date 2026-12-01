@@ -1,10 +1,9 @@
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Optional
 
-from . import CHALLENGES, Challenge
+from aoc2026 import CHALLENGES, Challenge
 
 
 def validate(challenge: Challenge) -> bool:
@@ -69,7 +68,7 @@ def main(argv: list[str]) -> int:
         else:
             return 1
 
-    infile: Optional[Path] = None
+    infile: Path | None = None
 
     if hasattr(args, "latest") and args.latest:
         if not CHALLENGES:
@@ -94,7 +93,7 @@ def main(argv: list[str]) -> int:
                     return 1
             else:
                 print("Reading input from STDIN...")
-        setattr(args, "day", latest_day)
+        args.day = latest_day
     elif args.day not in CHALLENGES:
         sys.stderr.write(f"Unknown day: {args.day}\n")
         return 1
