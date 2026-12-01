@@ -1,40 +1,33 @@
-from __future__ import annotations
-
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
-from typing import Self
 
 
-@dataclass(slots=True)
 class Node:
-    """A node in the Dancing Links toroidal doubly-linked list."""
+    """A node in the Dancing Links toroidal doubly-linked list.
 
-    up: Self = field(default=None, repr=False)  # type: ignore[assignment]
-    down: Self = field(default=None, repr=False)  # type: ignore[assignment]
-    left: Self = field(default=None, repr=False)  # type: ignore[assignment]
-    right: Self = field(default=None, repr=False)  # type: ignore[assignment]
-    column: ColumnHeader = field(default=None, repr=False)  # type: ignore[assignment]
-    row_id: int = -1
+    A new node links to itself in every direction, forming a circular list of one.
+    """
 
-    def __post_init__(self) -> None:
-        # Self-linking by default (circular list of one)
-        if self.up is None:
-            self.up = self
-        if self.down is None:
-            self.down = self
-        if self.left is None:
-            self.left = self
-        if self.right is None:
-            self.right = self
+    __slots__ = ("column", "down", "left", "right", "row_id", "up")
+
+    def __init__(self, column: ColumnHeader, row_id: int = -1) -> None:
+        self.up: Node = self
+        self.down: Node = self
+        self.left: Node = self
+        self.right: Node = self
+        self.column: ColumnHeader = column
+        self.row_id: int = row_id
 
 
-@dataclass(slots=True)
 class ColumnHeader(Node):
     """Column header node with size tracking and optional name."""
 
-    size: int = 0
-    name: str = ""
-    is_primary: bool = True  # Primary columns must be covered exactly once
+    __slots__ = ("is_primary", "name", "size")
+
+    def __init__(self, name: str = "", *, is_primary: bool = True) -> None:
+        super().__init__(column=self)
+        self.size: int = 0
+        self.name: str = name
+        self.is_primary: bool = is_primary  # Primary columns must be covered exactly once
 
 
 class DancingLinks[T]:
@@ -53,7 +46,6 @@ class DancingLinks[T]:
     def add_column(self, name: str, *, primary: bool = True) -> ColumnHeader:
         """Add a new column to the matrix."""
         col = ColumnHeader(name=name, is_primary=primary)
-        col.column = col
 
         # Insert at end of header row (before header due to circular list)
         col.right = self.header
@@ -70,36 +62,23 @@ class DancingLinks[T]:
         Returns the row ID.
         """
         row_id = self._row_counter
+        nodes = [Node(column=self.columns[name], row_id=row_id) for name in column_names]
         self._row_counter += 1
         self.rows[row_id] = row_data
 
-        first_node: Node | None = None
-        prev_node: Node | None = None
-
-        for col_name in column_names:
-            col = self.columns[col_name]
-            node = Node(column=col, row_id=row_id)
-
+        for node in nodes:
             # Vertical linking: insert at bottom of column
+            col = node.column
             node.down = col
             node.up = col.up
             col.up.down = node
             col.up = node
             col.size += 1
 
-            # Horizontal linking
-            if first_node is None:
-                first_node = node
-                prev_node = node
-            else:
-                node.left = prev_node
-                prev_node.right = node  # type: ignore[union-attr]
-                prev_node = node
-
-        # Close the horizontal circular list
-        if first_node is not None and prev_node is not None:
-            prev_node.right = first_node
-            first_node.left = prev_node
+        # Horizontal linking into a circular list
+        for node, next_node in zip(nodes, nodes[1:] + nodes[:1], strict=True):
+            node.right = next_node
+            next_node.left = node
 
         return row_id
 
@@ -134,18 +113,20 @@ class DancingLinks[T]:
         col.left.right = col
 
     def _choose_column(self) -> ColumnHeader | None:
-        """Choose column with minimum size (MRV heuristic). Returns None if no primary columns remain."""
+        """Choose the primary column with minimum size (MRV heuristic).
+
+        Returns None if no primary columns remain.
+        """
         min_size = float("inf")
         best_col: ColumnHeader | None = None
 
         col = self.header.right
         while col is not self.header:
-            if isinstance(col, ColumnHeader) and col.is_primary:
-                if col.size < min_size:
-                    min_size = col.size
-                    best_col = col
-                    if min_size == 0:  # Can't do better than 0
-                        break
+            if isinstance(col, ColumnHeader) and col.is_primary and col.size < min_size:
+                min_size = col.size
+                best_col = col
+                if min_size == 0:  # Can't do better than 0
+                    break
             col = col.right
 
         return best_col
