@@ -1,12 +1,16 @@
 import argparse
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 
 from aoc2026 import CHALLENGES, Challenge
 
+type Part = tuple[int, Challenge[Any]]
 
-def validate(challenge: Challenge) -> bool:
+
+def validate(challenge: Challenge[Any]) -> bool:
     errored = False
     for i, example in enumerate(challenge.examples):
         if example.skip:
@@ -22,7 +26,7 @@ def validate(challenge: Challenge) -> bool:
     return not errored
 
 
-def main(argv: list[str]) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Evan Sultanik's Advent of Code Solutions")
 
     parser.add_argument(
@@ -67,102 +71,92 @@ def main(argv: list[str]) -> int:
         help="path to the output file, or '-' for STDOUT (the default)",
         default="-",
     )
+    return parser
 
-    args = parser.parse_args()
 
-    if hasattr(args, "list") and args.list:
-        for day, parts in sorted(CHALLENGES.items()):
-            if not parts:
-                continue
-            print(f"Day {day}:")
-            for i, part in parts.items():
-                print(f"\tPart {i}:\t{part.__name__}")
-        return 0
-    elif hasattr(args, "validate") and args.validate:
-        errored = False
-        for day, parts in sorted(CHALLENGES.items()):
-            if not parts:
-                continue
-            print(f"Day {day}:")
-            for i, part in parts.items():
-                print(f"\tPart {i}:\t{part.__name__}")
-                if not validate(challenge=part):
-                    errored = True
-        if not errored:
-            return 0
+def list_challenges() -> int:
+    for day, parts in sorted(CHALLENGES.items()):
+        if not parts:
+            continue
+        print(f"Day {day}:")
+        for i, part in parts.items():
+            print(f"\tPart {i}:\t{part.__name__}")
+    return 0
+
+
+def validate_all() -> int:
+    errored = False
+    for day, parts in sorted(CHALLENGES.items()):
+        if not parts:
+            continue
+        print(f"Day {day}:")
+        for i, part in parts.items():
+            print(f"\tPart {i}:\t{part.__name__}")
+            if not validate(challenge=part):
+                errored = True
+    return 1 if errored else 0
+
+
+def run_latest(infile: Path, output: str) -> int:
+    if not CHALLENGES:
+        sys.stderr.write("Error: There are no challenges implemented!\n")
+        return 1
+    day = max(CHALLENGES)
+    part = max(CHALLENGES[day])
+    latest = CHALLENGES[day][part]
+    if infile.name == "-":
+        default_input = Path(f"day{day}.txt")
+        if default_input.exists():
+            sys.stderr.write(f"Using input {default_input!s}\n")
+            infile = default_input
+        elif latest.examples:
+            print(f"Validating Examples for Day {day}:")
+            print(f"\tPart {part}: {latest.__name__}")
+            return 0 if validate(latest) else 1
         else:
-            return 1
+            print("Reading input from STDIN...")
+    return run_parts(day, [(part, latest)], infile, output)
 
-    infile: Path | None = None
 
-    if hasattr(args, "latest") and args.latest:
-        if not CHALLENGES:
-            sys.stderr.write("Error: There are no challenges implemented!\n")
-            return 1
-        latest_day = max(CHALLENGES.keys())
-        latest = CHALLENGES[latest_day]
-        latest_part = max(latest.keys())
-        latest_challenge = latest[latest_part]
-        parts = [(latest_part, latest_challenge)]
-        if args.INPUT.name == "-":
-            latest_input_path = Path(f"day{latest_day}.txt")
-            if latest_input_path.exists():
-                sys.stderr.write(f"Using input {latest_input_path!s}\n")
-                infile = latest_input_path
-            elif latest_challenge.examples:
-                print(f"Validating Examples for Day {latest_day}:")
-                print(f"\tPart {latest_part}: {latest_challenge.__name__}")
-                if validate(latest_challenge):
-                    return 0
-                else:
-                    return 1
-            else:
-                print("Reading input from STDIN...")
-        args.day = latest_day
-    elif args.day not in CHALLENGES:
-        sys.stderr.write(f"Unknown day: {args.day}\n")
+def run_day(day: int, part: int, infile: Path, output: str) -> int:
+    parts = CHALLENGES[day]
+    if part < 0:
+        return run_parts(day, sorted(parts.items()), infile, output)
+    if part not in parts:
+        sys.stderr.write(f"Day {day} does not have part {part}\n")
         return 1
-    elif args.part < 0:
-        parts = sorted(CHALLENGES[args.day].items())
-    elif args.part not in CHALLENGES[args.day]:
-        sys.stderr.write(f"Day {args.day} does not have part {args.part}\n")
-        return 1
-    else:
-        parts = [(args.part, CHALLENGES[args.day][args.part])]
+    return run_parts(day, [(part, parts[part])], infile, output)
 
-    delete_on_exit = False
-    if infile is None:
-        if args.INPUT.name == "-":
-            tmpfile = NamedTemporaryFile("w", delete=False)
+
+def run_parts(day: int, parts: list[Part], infile: Path, output: str) -> int:
+    with ExitStack() as stack:
+        if infile.name == "-":
+            tmpfile = stack.enter_context(NamedTemporaryFile("w", delete_on_close=False))
             tmpfile.write(sys.stdin.read())
             tmpfile.close()
             infile = Path(tmpfile.name)
-            delete_on_exit = True
-        else:
-            infile = args.INPUT
-
-    if args.output == "-":
-        outfile = sys.stdout
-    else:
-        outfile = open(args.output, "w")
-
-    try:
-        if sys.stderr.isatty() and outfile.isatty():
-            sys.stderr.write(f"Day {args.day}\n")
+        outfile = sys.stdout if output == "-" else stack.enter_context(Path(output).open("w"))
+        verbose = sys.stderr.isatty() and outfile.isatty()
+        if verbose:
+            sys.stderr.write(f"Day {day}\n")
         for part, func in parts:
-            if sys.stderr.isatty() and outfile.isatty():
+            if verbose:
                 sys.stderr.write(f"Running {func.__name__}...\n")
             result = func(infile)
-            if sys.stderr.isatty() and outfile.isatty():
+            if verbose:
                 sys.stderr.write(f"Part {part}: ")
                 sys.stderr.flush()
             outfile.write(f"{result!s}\n")
             outfile.flush()
-
-    finally:
-        if delete_on_exit:
-            infile.unlink()
-        if outfile != sys.stdout:
-            outfile.close()
-
     return 0
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args()
+    if args.list:
+        return list_challenges()
+    if args.validate:
+        return validate_all()
+    if args.latest:
+        return run_latest(args.INPUT, args.output)
+    return run_day(args.day, args.part, args.INPUT, args.output)
