@@ -266,12 +266,8 @@ Analyze your map again. Allowing for rotated squares, how many squares does the 
 
 
 def square_points(r1: int, c1: int, r2: int, c2: int) -> tuple[tuple[int, int], tuple[int, int]]:
-    if c1 > c2:
-        r1, c1, r2, c2 = r2, c2, r1, c1
-
     dx = c2 - c1
     dy = r2 - r1
-
     return (r1 + dx, c1 - dy), (r2 + dx, c2 - dy)
 
 
