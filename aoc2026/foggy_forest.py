@@ -199,3 +199,186 @@ def num_squares(lines: list[str]) -> int:
             ):
                 squares += 1
     return squares
+
+
+"""
+--- Part Two ---
+As you're finishing your analysis, one of the Elves points out that the local afforestation protocols don't actually require that the trees be planted in a grid-aligned way. The resulting squares might be rotated!
+
+Your job is once again to count squares, but now, you'll need to include squares at any rotation. For example, these maps each contain one square:
+
+#...#
+.....
+.....
+.....
+#...#
+.#...
+....#
+.....
+#....
+...#.
+..#..
+.....
+#...#
+.....
+..#..
+....#..
+.......
+#......
+.......
+......#
+.......
+..#....
+These maps each contain 6 squares (four small squares, a medium square, and a large square):
+
+#..#..#
+.......
+.......
+#..#..#
+.......
+.......
+#..#..#
+..#....
+....#..
+.#....#
+...#...
+#....#.
+..#....
+....#..
+This map contains 5 squares:
+
+#.###
+.##.#
+##.##
+.#.#.
+.##.#
+This map contains 196 squares:
+
+#######
+#######
+#######
+#######
+#######
+#######
+#######
+Analyze your map again. Allowing for rotated squares, how many squares does the map contain?
+"""
+
+
+def square_points(r1: int, c1: int, r2: int, c2: int) -> tuple[tuple[int, int], tuple[int, int]]:
+    if c1 > c2:
+        r1, c1, r2, c2 = r2, c2, r1, c1
+
+    dx = c2 - c1
+    dy = r2 - r1
+
+    return (r1 + dx, c1 - dy), (r2 + dx, c2 - dy)
+
+
+@example(
+    """\
+#...#
+.....
+.....
+.....
+#...#
+""",
+    result=1,
+)
+@example(
+    """\
+.#...
+....#
+.....
+#....
+...#.
+""",
+    result=1,
+)
+@example(
+    """\
+..#..
+.....
+#...#
+.....
+..#..
+""",
+    result=1,
+)
+@example(
+    """\
+....#..
+.......
+#......
+.......
+......#
+.......
+..#....
+""",
+    result=1,
+)
+@example(
+    """\
+#..#..#
+.......
+.......
+#..#..#
+.......
+.......
+#..#..#
+""",
+    result=6,
+)
+@example(
+    """\
+..#....
+....#..
+.#....#
+...#...
+#....#.
+..#....
+....#..
+""",
+    result=6,
+)
+@example(
+    """\
+#.###
+.##.#
+##.##
+.#.#.
+.##.#
+""",
+    result=5,
+)
+@example(
+    """\
+#######
+#######
+#######
+#######
+#######
+#######
+#######
+""",
+    result=196,
+)
+@challenge(day=3, part=2)
+def rotated_squares(lines: list[str]) -> int:
+    tree_positions: set[tuple[int, int]] = set()
+    rows = 0
+    cols = 0
+    for row, line in enumerate(lines):
+        for col, c in enumerate(line):
+            if c == "#":
+                tree_positions.add((row, col))
+                rows = max(rows, row)
+                cols = max(cols, col)
+    squares: set[frozenset[tuple[int, int]]] = set()
+    for (r1, c1), (r2, c2) in combinations(tree_positions, 2):
+        points = square_points(r1, c1, r2, c2)
+        if all(p in tree_positions for p in points):
+            square = frozenset(((r1, c1), (r2, c2)) + points)
+            if square not in squares:
+                squares.add(square)
+    return len(squares)
