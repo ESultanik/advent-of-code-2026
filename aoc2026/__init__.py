@@ -2,7 +2,7 @@ import inspect
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
-from functools import wraps
+from functools import update_wrapper, wraps
 from importlib import import_module
 from inspect import Parameter, Signature, isabstract
 from pathlib import Path
@@ -32,6 +32,7 @@ class Challenge[T]:
         self.func: Callable[..., T] = func
         self.examples: list[Example[T]] = list(examples)
         self.__name__: str = getattr(func, "__name__", repr(func))
+        update_wrapper(self, func)
 
     def __call__(self, *args: Any, **kwargs: Any) -> T:
         return self.func(*args, **kwargs)
@@ -66,6 +67,7 @@ class ChallengeWrapper(ABC):
     def __init__(self, func: Callable[..., Any], signature: Signature) -> None:
         self.func: Callable[..., Any] = func
         self.signature: Signature = signature
+        update_wrapper(self, func)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
