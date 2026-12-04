@@ -160,6 +160,6 @@ b?g??
 """,
     result=16,
 )
-@challenge(day=4, part=2)
+@challenge.next_part()
 def reprinted(barcodes: list[str]) -> int:
     return required_instructions(["".join(barcode.strip() for barcode in barcodes)])

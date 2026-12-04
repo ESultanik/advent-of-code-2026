@@ -75,7 +75,7 @@ def test_parts_are_numbered_and_next_reuses_example_input() -> None:
     def total(lines: list[str]) -> int:
         return sum(int(line) for line in lines)
 
-    @challenge.next(result=3)
+    @challenge.next_part(result=3)
     def count(lines: list[str]) -> int:
         return len(lines)
 

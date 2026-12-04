@@ -359,7 +359,7 @@ def square_points(r1: int, c1: int, r2: int, c2: int) -> tuple[tuple[int, int], 
 """,
     result=196,
 )
-@challenge(day=3, part=2)
+@challenge.next_part()
 def rotated_squares(lines: list[str]) -> int:
     tree_positions: set[tuple[int, int]] = set()
     rows = 0

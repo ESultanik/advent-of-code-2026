@@ -119,7 +119,7 @@ Use the Elves' trick to rearrange the instructions in the program. Starting at a
 @example("vrvbvg", result=33)
 @example("groovyyoyo", result=55)
 @example("roygbvroygbvroygbv", result=103)
-@challenge(day=2, part=2)
+@challenge.next_part()
 def rearranged(lines: list[str]) -> int:
     waypoints = "".join(lines).strip()
     return distance(waypoints, rearrange=True)

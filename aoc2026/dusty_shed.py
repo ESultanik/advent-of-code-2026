@@ -107,7 +107,7 @@ def least_common(items: Iterable[int], n: int) -> list[int]:
     return [i for i, _ in heapq.nsmallest(n, counter.items(), key=itemgetter(1))]
 
 
-@challenge.next(result=193050)
+@challenge.next_part(result=193050)
 def least_common_product(lines: list[str]) -> int:
     numbers: list[int] = [int(line) for line in lines]
     return prod(least_common(numbers, n=3))

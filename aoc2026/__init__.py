@@ -8,7 +8,7 @@ from inspect import Parameter, Signature, isabstract
 from pathlib import Path
 from pkgutil import iter_modules
 from tempfile import NamedTemporaryFile
-from typing import Any, ClassVar, Self, get_origin, override
+from typing import Any, ClassVar, NewType, Self, get_origin, override
 
 
 class Example[T]:
@@ -161,6 +161,9 @@ class DataWrapper(SingleParamChallengeWrapper[str]):
 _last_day: int | None = None
 _last_example: str | None = None
 
+NoResult = NewType("NoResult", object)
+NO_RESULT = NoResult(object())
+
 
 class challenge:
     """Decorator that registers a function as one part of a day's puzzle.
@@ -193,18 +196,26 @@ class challenge:
         raise TypeError(f"Unexpected parameter: {func!s}{signature!s}")
 
     @staticmethod
-    def next[T](
-        result: T, skip: bool = False, **kwargs: Any
+    def next_part[T](
+        result: T | NoResult = NO_RESULT, skip: bool = False, **kwargs: Any
     ) -> Callable[[Callable[..., T]], Challenge[T]]:
-        if _last_example is None:
-            raise ValueError("@challenge.next can only be used after a previous @example")
         if _last_day is None:
-            raise ValueError("@challenge.next can only be used after a previous @challenge")
-        last_example, last_day = _last_example, _last_day
+            raise ValueError("@challenge.next_part can only be used after a previous @challenge")
+        last_day = _last_day
+        if result is NO_RESULT:
+            if skip:
+                raise ValueError(
+                    "`@challenge.next_part(skip=True)` can only be used if also provided a `result`"
+                )
+            return challenge(day=last_day)
+        else:
+            if _last_example is None:
+                raise ValueError("@challenge.next_part can only be used after a previous @example")
+            last_example = _last_example
 
-        def wrapper(func: Callable[..., T]) -> Challenge[T]:
-            registered = challenge(day=last_day)(func)
-            return example(last_example, result=result, skip=skip, **kwargs)(registered)
+            def wrapper(func: Callable[..., T]) -> Challenge[T]:
+                registered = challenge(day=last_day)(func)
+                return example(last_example, result=result, skip=skip, **kwargs)(registered)  # type: ignore
 
         return wrapper
 
