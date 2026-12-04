@@ -89,13 +89,6 @@ class Barcode:
         return self.barcode
 
 
-@example("rgbrgbrgbr", result=3)
-@example("?rv", result=2)
-@example("o??v???y", result=5)
-@example("??bg?v??", result=4)
-@example("??b?????", result=1)
-@example("???", result=1)
-@challenge(day=4)
 def required_instructions(barcodes: list[str]) -> int:
     total_instructions = 0
     for barcode in map(Barcode, barcodes):
@@ -106,3 +99,67 @@ def required_instructions(barcodes: list[str]) -> int:
         else:
             raise RuntimeError("This should never happen!")
     return total_instructions
+
+
+@example("rgbrgbrgbr", result=3)
+@example("?rv", result=2)
+@example("o??v???y", result=5)
+@example("??bg?v??", result=4)
+@example("??b?????", result=1)
+@example("???", result=1)
+@challenge(day=4)
+def total_required_instructions(barcodes: list[str]) -> int:
+    return required_instructions(barcodes)
+
+
+"""
+--- Part Two ---
+You give the Elves the barcode printer instructions, but there seems to have been a miscommunication. That document they gave you wasn't a list of barcodes - it was one barcode. They aren't sure how all the random newlines got in there.
+
+Start by removing all of the newlines in your document; this will leave you with the actual, very long barcode that needs reprinting. For example, suppose you were originally given this document:
+
+rro??
+?g
+?g???
+??r?????
+??g?
+??
+yy?v?o
+???v
+b?g??
+?y??v?or
+????r?o
+??
+?????
+?r??v?r
+Removing the extra whitespace leaves you with this long barcode:
+
+rro???g?g?????r???????g???yy?v?o???vb?g???y??v?or????r?o????????r??v?r
+You still need to find the shortest sequence of instructions which causes the printer to eventually produce the barcode. In this example, this requires a minimum of 16 instructions, such as rrovbrgogryybvro.
+
+What is the fewest number of instructions required to reprint the single giant barcode?
+"""
+
+
+@example(
+    """\
+rro??
+?g
+?g???
+??r?????
+??g?
+??
+yy?v?o
+???v
+b?g??
+?y??v?or
+????r?o
+??
+?????
+?r??v?r
+""",
+    result=16,
+)
+@challenge(day=4, part=2)
+def reprinted(barcodes: list[str]) -> int:
+    return required_instructions(["".join(barcode.strip() for barcode in barcodes)])
