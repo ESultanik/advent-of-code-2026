@@ -194,11 +194,11 @@ class challenge:
     def next[T](
         result: T, skip: bool = False, **kwargs: Any
     ) -> Callable[[Callable[..., T]], Challenge[T]]:
-        last_example, last_day = _last_example, _last_day
-        if last_example is None:
+        if _last_example is None:
             raise ValueError("@challenge.next can only be used after a previous @example")
-        if last_day is None:
+        if _last_day is None:
             raise ValueError("@challenge.next can only be used after a previous @challenge")
+        last_example, last_day = _last_example, _last_day
 
         def wrapper(func: Callable[..., T]) -> Challenge[T]:
             registered = challenge(day=last_day)(func)
