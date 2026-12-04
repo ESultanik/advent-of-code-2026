@@ -234,6 +234,7 @@ def regex[T](
     compiled = re.compile(pattern)
 
     def wrapper(func: Callable[[list[re.Match[str] | None]], T]) -> Callable[[list[str]], T]:
+        @wraps(func)
         def converter(lines: list[str]) -> T:
             return func([compiled.match(line) for line in lines])
 
