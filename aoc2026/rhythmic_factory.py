@@ -69,9 +69,9 @@ class Button(ABC):
     BUTTON_TYPES: list[type[Button]]
 
     def __init_subclass__(cls) -> None:
-        if not hasattr(cls, "BUTTON_TYPES"):
-            cls.BUTTON_TYPES = []
-        cls.BUTTON_TYPES.append(cls)
+        if not hasattr(Button, "BUTTON_TYPES"):
+            Button.BUTTON_TYPES = []
+        Button.BUTTON_TYPES.append(cls)
 
     @abstractmethod
     def press(self, value: int) -> int:
