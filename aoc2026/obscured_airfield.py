@@ -30,7 +30,8 @@ Analyze the wire connections described in the instruction manual. What is the ID
 """
 
 from collections import defaultdict
-from typing import Iterable
+from math import isqrt
+from typing import Literal
 
 from aoc2026 import challenge, example
 from aoc2026.utils.paths import shortest_path
@@ -92,120 +93,129 @@ Once the lighting system is correctly positioned, what are the coordinates of th
 """
 
 
-class Domain[T]:
-    def __init__(self, infty: int, possibilities: Iterable[T] = ()):
-        self.infty = infty
-        self.possibilities: set[T] = set(possibilities)
-        self.is_unconstrained: bool = len(self.possibilities) == 0
+def walk(adj: dict[int, set[int]], start: int, initial_neighbor: int) -> tuple[int, int, int]:
+    """Walk straight until reaching a boundary.
 
-    @property
-    def is_definite(self):
-        return not self.is_unconstrained and len(self.possibilities) == 1
+    Returns:
+        curr: final vertex ID
+        prev: penultimate vertex ID
+        d: distance traveled
+    """
+    prev, curr = start, initial_neighbor
+    d = 1
 
-    def __len__(self) -> int:
-        if self.is_unconstrained:
-            return self.infty
-        return len(self.possibilities)
+    while True:
+        prev_neighbors = adj[prev]
 
-    def __and__(self, other: Domain[T]) -> Domain[T]:
-        if self.is_unconstrained and other.is_unconstrained:
-            return self
-        elif self.is_unconstrained:
-            return other
-        elif other.is_unconstrained:
-            return self
-        conjunction = self.possibilities & other.possibilities
-        if not conjunction:
-            raise ValueError(f"{self!r} and {other!r} are incompatible!")
-        return Domain(self.infty, conjunction)
+        nxt = next(
+            (w for w in adj[curr] if w != prev and len(prev_neighbors & adj[w]) == 1),
+            None,
+        )
 
-    def __or__(self, other: Domain[T]) -> Domain[T]:
-        return Domain(self.infty, self.possibilities | other.possibilities)
+        if nxt is None:
+            return curr, prev, d
 
-    def remove(self, x: T):
-        if self.is_unconstrained:
-            raise ValueError("You cannot remove a value from an unconstrained domain.")
-        self.possibilities.remove(x)
+        prev, curr = curr, nxt
+        d += 1
 
-    def add(self, x: T):
-        self.possibilities.add(x)
-        self.is_unconstrained = False
 
-    def __str__(self) -> str:
-        if self.is_unconstrained:
-            return "{∞}"
-        else:
-            return repr(self.possibilities)
+def measure(adj: dict[int, set[int]], v: int) -> tuple[int, int, int, int]:
+    """Measure a and b and identify the local coordinate frame."""
+
+    # First straight walk to a boundary.
+    boundary, prev, a = walk(adj, v, min(adj[v]))
+
+    # Turn 90 degrees and walk to a corner.
+    first = min(adj[boundary] - {prev})
+    corner, incoming, b = walk(adj, boundary, first)
+
+    return corner, incoming, a, b
+
+
+def orient(p: tuple[int, int], swap: bool, sx: Literal[-1, 1], sy: Literal[-1, 1]):
+    x, y = p
+    if swap:
+        x, y = y, x
+    return sx * x, sy * y
+
+
+def build_coordinate_system(adj: dict[int, set[int]], k: int, first: int):
+    corner_xy: dict[int, tuple[int, int]] = {}
+    side_end: dict[tuple[int, int], int] = {}
+
+    n = isqrt(len(adj))
+    m = n - 1
+
+    for xy in [(0, 0), (m, 0), (m, m), (0, m)]:
+        corner_xy[k] = xy
+
+        end, prev, _ = walk(adj, k, first)
+
+        # Map each corner and its immediate neighbor to the corner at the other end of that side.
+        side_end[k, first] = end
+        side_end[end, prev] = k
+
+        # Turn 90 degrees at the next corner.
+        k = end
+        first = min(adj[end] - {prev})
+
+    def normalize(k: int, incoming: int, a: int, b: int):
+        # Identify the two corners adjacent to k.
+        j = side_end[k, incoming]
+        h = side_end[k, min(adj[k] - {incoming})]
+
+        ox, oy = corner_xy[k]
+        jx, jy = corner_xy[j]
+        hx, hy = corner_xy[h]
+
+        # Unit vectors pointing inward from corner k.
+        ux = (jx - ox) // m
+        uy = (jy - oy) // m
+
+        vx = (hx - ox) // m
+        vy = (hy - oy) // m
+
+        # Position relative to the corner.
+        return ox + b * ux + a * vx, oy + b * uy + a * vy
+
+    return normalize
 
 
 @challenge.next_part()
 def coordinates(lines: list[str]) -> str:
     adj = parse_graph(lines)
-    infty = (len(adj) + 1)**2
-    domains: dict[int, Domain[tuple[int, int]]] = defaultdict(lambda: Domain(infty))
-    domains[1].add((47, 30))
-    domains[2].add((29, 59))
-    domains[3].add((56, 35))
-    definite_positions: set[tuple[int, int]] = {
-        next(iter(d.possibilities))
-        for d in domains.values()
-        if d.is_definite
-    }
 
-    target_node = 2026
+    target = 2026
+    sources = {1: (47, 30), 2: (29, 59), 3: (56, 35)}
 
-    required_nodes: set[int] = {1, 2, 3}
-    dist, prev = shortest_path(adj, target_node)
-    for node in tuple(required_nodes):
-        u = prev[node]
-        while u is not None:
-            required_nodes.add(u)
-            u = prev[u]
+    target_measure = measure(adj, target)
+    k0, incoming, _, _ = target_measure
 
-    while any(domains[v].is_unconstrained for v in required_nodes):
-        print(f"Num unconstrained: {sum(1 for v in required_nodes if domains[v].is_unconstrained)}")
-        for v in required_nodes:
-            domain = domains[v]
-            if domain.is_unconstrained:
-                continue
-            possibilities: list[tuple[int, int]] = []
-            for r, c in domain.possibilities:
-                possibilities.extend([
-                    (r + 1, c),
-                    (r - 1, c),
-                    (r, c + 1),
-                    (r, c - 1)
-                ])
-            neighbor_domain = Domain(infty, set(possibilities) - definite_positions)
-            for neighbor in adj[v]:
-                if neighbor_domain.is_definite:
-                    continue
-                new_domain = domains[neighbor] | neighbor_domain
-                if len(new_domain) == 1:
-                    # the neighbor's domain has become definite!
-                    definite_positions.add(next(iter(new_domain.possibilities)))
-                domains[neighbor] = new_domain
-    for _ in range(len(required_nodes) ** 2):
-        for v in required_nodes:
-            domain = domains[v]
-            assert not domain.is_unconstrained
-            possibilities: list[tuple[int, int]] = []
-            for r, c in domain.possibilities:
-                possibilities.extend([
-                    (r + 1, c),
-                    (r - 1, c),
-                    (r, c + 1),
-                    (r, c - 1)
-                ])
-            neighbor_domain = Domain(infty, set(possibilities) - definite_positions)
-            for neighbor in adj[v]:
-                if neighbor_domain.is_definite:
-                    continue
-                new_domain = domains[neighbor] & neighbor_domain
-                if len(new_domain) == 1:
-                    # the neighbor's domain has become definite!
-                    definite_positions.add(next(iter(new_domain.possibilities)))
-                domains[neighbor] = new_domain
-                if neighbor == 2026 and len(new_domain) == 1:
-                    return ",".join(map(str, next(iter(new_domain.possibilities))))
-    raise ValueError("Unknown!")
+    normalize = build_coordinate_system(adj, k0, incoming)
+
+    provisional_target = normalize(*target_measure)
+    provisional_reference = {v: normalize(*measure(adj, v)) for v in sources}
+
+    r0 = next(iter(sources))
+
+    # Enumerate all eight rotations and reflections.
+    for swap in (False, True):
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                # First reference determines translation.
+                px, py = orient(provisional_reference[r0], swap, sx, sy)
+                rx, ry = sources[r0]
+
+                tx = rx - px
+                ty = ry - py
+
+                def to_actual(p):
+                    x, y = orient(p, swap, sx, sy)
+                    return x + tx, y + ty
+
+                # Check the transformation against all
+                # three reference vertices.
+                if all(to_actual(provisional_reference[v]) == tuple(sources[v]) for v in sources):
+                    return ",".join(map(str, to_actual(provisional_target)))
+
+    raise ValueError("Inconsistent reference coordinates")
