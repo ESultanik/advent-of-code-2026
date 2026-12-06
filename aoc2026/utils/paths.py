@@ -15,9 +15,9 @@ def shortest_path[T](adj: Mapping[T, set[T]], source: T) -> tuple[dict[T, int], 
     queue: MutableHeap[tuple[int, T]] = MutableHeap(*((dist[v], v) for v in adj))
 
     while queue:
-        d, u = queue.pop()
+        _, u = queue.pop()
         for v in adj[u]:
-            alt = dist[u] + d
+            alt = dist[u] + 1
             if alt < dist[v]:
                 if queue.remove((dist[v], v)):
                     queue.push((alt, v))
