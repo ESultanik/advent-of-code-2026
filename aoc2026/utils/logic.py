@@ -1,0 +1,84 @@
+from collections.abc import Hashable, Iterator, Sequence
+
+from aoc2026.utils.collections import OrderedSet
+
+Atom = str | int | bytes | float | None | bool
+
+
+class Fact[T: Hashable = Atom](Sequence[T]):
+    def __init__(self, name: str, *literals: T) -> None:
+        self.name = name
+        self._literals: tuple[T, ...] = literals
+
+    def __hash__(self) -> int:
+        return hash((self.name, self._literals))
+
+    @property
+    def free_variables(self) -> Iterator[Variable]:
+        yielded: set[Variable] = set()
+        for literal in self._literals:
+            if isinstance(literal, Variable) and literal not in yielded:
+                yield literal
+                yielded.add(literal)
+
+    @property
+    def is_grounded(self) -> bool:
+        try:
+            _ = next(iter(self.free_variables))
+            return False
+        except StopIteration:
+            return True
+
+    def __getitem__(self, index: int) -> T:
+        return self._literals[index]
+
+    def __len__(self) -> int:
+        return len(self._literals)
+
+    def __str__(self) -> str:
+        return f"{self.name}({', '.join(map(str, self._literals))})"
+
+
+class Variable(str):
+    pass
+
+
+class QualifiedFact[T: Hashable = Atom](Fact[T | Variable]):
+    pass
+
+
+class Rule[T: Hashable = Atom]:
+    def __init__(self, head: Fact[T], body: Fact[T], /, *body_rest: Fact[T]) -> None:
+        self.head: Fact[T] = head
+        self.body: tuple[Fact[T], ...] = (body, *body_rest)
+
+    @property
+    def head_variables(self) -> frozenset[Variable]:
+        return frozenset(self.head.free_variables)
+
+    @property
+    def body_variables(self) -> frozenset[Variable]:
+        return frozenset(v for b in self.body for v in b.free_variables)
+
+    def __str__(self) -> str:
+        return f"{self.head!s} :- {', '.join(map(str, self.body))}"
+
+
+class KB[T: Hashable = Atom]:
+    def __init__(self):
+        self.facts: dict[str, OrderedSet[Fact[T]]] = {}
+        self.rules: dict[str, OrderedSet[Rule[T]]] = {}
+
+    def add(self, fact_or_rule: Fact[T] | Rule[T], /) -> None:
+        if isinstance(fact_or_rule, Fact):
+            self.facts.setdefault(fact_or_rule.name, OrderedSet()).add(fact_or_rule)
+        elif isinstance(fact_or_rule, Rule):
+            self.rules.setdefault(fact_or_rule.head.name, OrderedSet()).add(fact_or_rule)
+        else:
+            raise ValueError(f"Unknown fact or rule type {type(fact_or_rule)}: {fact_or_rule!r}")
+
+    def __str__(self) -> str:
+        lines: list[str] = [f"{f!s}." for facts in self.facts.values() for f in facts] + [
+            f"{rule!s}." for rules in self.rules.values() for rule in rules
+        ]
+        return "\n".join(lines)
