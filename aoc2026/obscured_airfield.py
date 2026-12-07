@@ -210,8 +210,8 @@ def coordinates(lines: list[str]) -> str:
                 ty = ry - py
 
                 def to_actual(p):
-                    x, y = orient(p, swap, sx, sy)
-                    return x + tx, y + ty
+                    x, y = orient(p, swap, sx, sy)  # noqa: B023
+                    return x + tx, y + ty  # noqa: B023
 
                 # Check the transformation against all
                 # three reference vertices.
