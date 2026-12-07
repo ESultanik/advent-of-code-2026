@@ -37,145 +37,90 @@ As he hands you the document from the inside of his hat, the Elf warns you to be
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Hashable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from itertools import product
-from typing import Self, Any
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from fractions import Fraction
+from typing import Any, ClassVar, Self, override
 
 from aoc2026 import challenge, example
 
-LocationName = str
 
-
-@dataclass(frozen=True, eq=True, unsafe_hash=True, slots=True)
+@dataclass(frozen=True, slots=True)
 class Point:
     x: int
     y: int
 
-    def __len__(self) -> int:
-        return 2
-
-    def __iter__(self) -> Iterator[int]:
-        yield self.x
-        yield self.y
-
+    @override
     def __str__(self) -> str:
         return f"{self.x},{self.y}"
 
 
+@dataclass(frozen=True, slots=True)
+class Offset:
+    """A displacement between two locations.
+
+    The coordinates are fractions because the offset between two group roots can be a
+    half-integer partway through solving, even though every location is an integer point.
+    """
+
+    x: Fraction
+    y: Fraction
+
+    @classmethod
+    def of(cls, point: Point) -> Self:
+        return cls(Fraction(point.x), Fraction(point.y))
+
+    def __add__(self, other: Offset) -> Offset:
+        return Offset(self.x + other.x, self.y + other.y)
+
+    def __sub__(self, other: Offset) -> Offset:
+        return Offset(self.x - other.x, self.y - other.y)
+
+    def halved(self) -> Offset:
+        return Offset(self.x / 2, self.y / 2)
+
+    def to_point(self) -> Point:
+        if self.x.denominator != 1 or self.y.denominator != 1:
+            raise ValueError(f"{self} is not an integer location")
+        return Point(int(self.x), int(self.y))
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.x},{self.y}"
+
+
+ZERO = Offset(Fraction(0), Fraction(0))
+
+
+@dataclass(frozen=True, slots=True)
 class Variable:
-    def __init__(self, name: str, /):
-        self.name: str = name
+    name: str
 
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, Variable) and self.name == other.name
-
-    def __hash__(self) -> int:
-        return hash(self.name)
-
+    @override
     def __str__(self) -> str:
         return self.name
 
-    def __repr__(self) -> str:
-        return f"Variable({self.name!r})"
+
+ORIGIN = Variable("@origin")  # "@" cannot appear in a parsed name, so this never clashes
 
 
-class Expression[T](ABC, Hashable):
-    @property
-    @abstractmethod
-    def direct_dependencies(self) -> frozenset[Variable]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def evaluate_assignment(self, assignments: Mapping[Variable, T], /) -> T:
-        raise NotImplementedError
-
-    def evaluate(self, **kwargs: T) -> T:
-        deps = self.direct_dependencies
-        for v in deps:
-            if str(v) not in kwargs:
-                raise ValueError(f"Missing assignment for dependency {v!s}")
-        for arg in kwargs:
-            if Variable(arg) not in deps:
-                raise ValueError(
-                    f"Unexpected argument {arg!r}; direct dependencies are: {', '.join(map(str, deps))}"
-                )
-        return self.evaluate_assignment({Variable(k): v for k, v in kwargs.items()})
-
-    def is_equivalent_to(self, other: Expression[T], /) -> bool:
-        return self == other
-
-    @property
-    def is_concrete(self) -> bool:
-        return not self.direct_dependencies
-
-    def __and__(self, other: Expression[T]) -> "AndExpression[T]":
-        if isinstance(self, AndExpression) and isinstance(other, AndExpression):
-            return AndExpression(*(self.operands + other.operands))
-        elif isinstance(self, AndExpression):
-            return AndExpression(other, *self.operands)
-        elif isinstance(other, AndExpression):
-            return AndExpression(self, *other.operands)
-        return AndExpression(self, other)
-
-
-class AndExpression[T](Expression[T]):
-    def __init__(self, *operands: Expression[T]):
-        self.operands: tuple[Expression[T], ...] = operands
-
-    def __eq__(self, other: Any) -> bool:
-        return isinstance(other, AndExpression) and frozenset(self.operands) == frozenset(other.operands)
-
-    def __hash__(self) -> int:
-        return hash(frozenset(self.operands))
-
-    def is_equivalent_to(self, other: Expression[T], /) -> bool:
-        if isinstance(other, AndExpression):
-            return any(e1.is_equivalent_to(e2) or e2.is_equivalent_to(e1) for e1, e2 in product(self.operands, other.operands))
-        else:
-            return any(other.is_equivalent_to(e) or e.is_equivalent_to(other) for e in self.operands)
-
-    @property
-    def is_concrete(self) -> bool:
-        return any(operand.is_concrete for operand in self.operands)
-
-    @property
-    def direct_dependencies(self) -> frozenset[Variable]:
-        result = set()
-        for operand in self.operands:
-            result |= operand.direct_dependencies
-        return frozenset(result)
-
-    def evaluate_assignment(self, assignments: Mapping[Variable, T], /) -> T:
-        for operand in self.operands:
-            if operand.is_concrete:
-                return operand.evaluate_assignment(assignments)
-        raise ValueError
-
-    def __str__(self) -> str:
-        return " and ".join(f"({op!s})" for op in self.operands)
-
-
-class Location(Expression[Point], ABC):
-    LOCATION_TYPES: set[type[Location]]
+class Location(ABC):
+    LOCATION_TYPES: ClassVar[list[type[Location]]] = []
     LOCATION_PATTERN = re.compile(r"\s*(?P<var>[a-zA-Z]+)\s+[iI][sS]\s+(?P<expr>.+?)\s*$")
 
-    def __init_subclass__(cls) -> None:
-        if not hasattr(Location, "LOCATION_TYPES"):
-            Location.LOCATION_TYPES = set()
-        Location.LOCATION_TYPES.add(cls)
+    @override
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        Location.LOCATION_TYPES.append(cls)
 
     @classmethod
-    def parse(cls, text: str) -> tuple[Variable, Self]:
+    def parse(cls, text: str) -> tuple[Variable, Location]:
         m = cls.LOCATION_PATTERN.match(text)
         if m:
-            variable = m.group("var")
-            for bt in cls.LOCATION_TYPES:
-                if not issubclass(bt, cls):
-                    continue
-                loc = bt.parse_location(m.group("expr"))
-                if loc is not None:
-                    return Variable(variable), loc
+            for location_type in cls.LOCATION_TYPES:
+                location = location_type.parse_location(m.group("expr"))
+                if location is not None:
+                    return Variable(m.group("var")), location
         raise ValueError(f"Invalid location specification: {text!r}")
 
     @classmethod
@@ -184,236 +129,190 @@ class Location(Expression[Point], ABC):
         raise NotImplementedError
 
 
+@dataclass(frozen=True)
 class At(Location):
+    point: Point
+
     AT_PATTERN = re.compile(r"^\s*[aA][tT]\s+(?P<x>\d+)\s*,\s*(?P<y>\d+)\s*$")
 
-    def __init__(self, point: Point):
-        self.point: Point = point
-
-    def __eq__(self, other: Any) -> bool:
-        return isinstance(other, At) and self.point == other.point
-
-    def __hash__(self) -> int:
-        return hash(self.point)
-
-    @property
-    def direct_dependencies(self) -> frozenset[Variable]:
-        return frozenset()
-
-    def evaluate_assignment(self, assignments: Mapping[Variable, Point], /) -> Point:
-        return self.point
-
     @classmethod
+    @override
     def parse_location(cls, text: str) -> Self | None:
         m = cls.AT_PATTERN.match(text)
         if not m:
             return None
         return cls(Point(int(m.group("x")), int(m.group("y"))))
 
+    @override
     def __str__(self) -> str:
-        return f"at {self.point!s}"
+        return f"at {self.point}"
 
 
+@dataclass(frozen=True)
 class From(Location):
+    delta: Offset
+    from_var: Variable
+
     FROM_PATTERN = re.compile(
         r"^\s*(?P<x>[+-]\d+)\s*,\s*(?P<y>[+-]\d+)\s+(?i:from)\s+(?P<var>[a-zA-Z]+)\s*$"
     )
 
-    def __init__(self, x_delta: int, y_delta: int, from_var: Variable):
-        self.x_delta: int = x_delta
-        self.y_delta: int = y_delta
-        self.from_var: Variable = from_var
-
-    def __eq__(self, other: Any) -> bool:
-        return isinstance(other, From) and self.from_var == other.from_var and self.x_delta == other.x_delta and self.y_delta == other.y_delta
-
-    def __hash__(self) -> int:
-        return hash((self.x_delta, self.y_delta, self.from_var))
-
-    @property
-    def direct_dependencies(self) -> frozenset[Variable]:
-        return frozenset({self.from_var})
-
-    def evaluate_assignment(self, assignments: Mapping[Variable, Point], /) -> Point:
-        fx, fy = assignments[self.from_var]
-        return Point(fx + self.x_delta, fy + self.y_delta)
-
     @classmethod
+    @override
     def parse_location(cls, text: str) -> Self | None:
         m = cls.FROM_PATTERN.match(text)
         if not m:
             return None
-        return cls(int(m.group("x")), int(m.group("y")), Variable(m.group("var")))
+        delta = Offset(Fraction(int(m.group("x"))), Fraction(int(m.group("y"))))
+        return cls(delta, Variable(m.group("var")))
 
+    @override
     def __str__(self) -> str:
-        return f"{self.x_delta},{self.y_delta} from {self.from_var!s}"
+        return f"{self.delta} from {self.from_var}"
 
 
+@dataclass(frozen=True)
 class Between(Location):
+    v1: Variable
+    v2: Variable
+
     BETWEEN_PATTERN = re.compile(
         r"^\s*(?i:between)\s+(?P<v1>[a-zA-Z]+)\s+(?i:and)\s+(?P<v2>[a-zA-Z]+)\s*$"
     )
 
-    def __init__(self, v1: Variable, v2: Variable):
-        self.v1: Variable = v1
-        self.v2: Variable = v2
-
-    def __eq__(self, other: Any) -> bool:
-        return isinstance(other, Between) and {self.v1, self.v2} == {other.v1, other.v2}
-
-    def __hash__(self) -> int:
-        return hash((self.v1, self.v2))
-
     @classmethod
+    @override
     def parse_location(cls, text: str) -> Self | None:
         m = cls.BETWEEN_PATTERN.match(text)
         if not m:
             return None
         return cls(Variable(m.group("v1")), Variable(m.group("v2")))
 
-    @property
-    def direct_dependencies(self) -> frozenset[Variable]:
-        return frozenset({self.v1, self.v2})
-
-    def evaluate_assignment(self, assignments: Mapping[Variable, Point], /) -> Point:
-        v1pos = assignments[self.v1]
-        v2pos = assignments[self.v2]
-        xdelta = v2pos.x - v1pos.x
-        ydelta = v2pos.y - v1pos.y
-        if ydelta % 2 != 0 or xdelta % 2 != 0:
-            raise ValueError(
-                f"There is no integer midpoint between {self.v1!s}={v1pos!s} and {self.v2!s}={v2pos!s}"
-            )
-        return Point(v1pos.x + xdelta // 2, v1pos.y + ydelta // 2)
-
+    @override
     def __str__(self) -> str:
-        return f"between {self.v1!s} and {self.v2!s}"
+        return f"between {self.v1} and {self.v2}"
 
 
-class KnowledgeBase[T]:
-    def __init__(self, knowledge: Iterable[tuple[Variable, Expression[T]]] = ()):
-        self._kb: dict[Variable, Expression[T]] = {}
-        for v, e in knowledge:
-            self.add(v, e)
+class OffsetUnionFind:
+    def __init__(self) -> None:
+        # A variable missing from _parent is the root of its own group.
+        self._parent: dict[Variable, Variable] = {}
+        self._offset: dict[Variable, Offset] = {}
 
-    def __getitem__(self, item: Variable | str) -> Expression[T]:
-        if not isinstance(item, Variable):
-            item = Variable(item)
-        return self._kb[item]
+    def find(self, variable: Variable) -> tuple[Variable, Offset]:
+        path: list[Variable] = []
+        root = variable
+        while root in self._parent:
+            path.append(root)
+            root = self._parent[root]
+        offset = ZERO
+        for node in reversed(path):
+            offset = offset + self._offset[node]
+            self._parent[node] = root
+            self._offset[node] = offset
+        return root, offset
 
-    def add(self, item: Variable | str, value: Expression[T]):
-        if not isinstance(item, Variable):
-            item = Variable(item)
-        if item in self:
-            self[item] = self[item] & value
-        else:
-            self[item] = value
+    def union(self, a: Variable, b: Variable, delta: Offset) -> bool:
+        root_a, offset_a = self.find(a)
+        root_b, offset_b = self.find(b)
+        root_delta = offset_b + delta - offset_a
+        if root_a == root_b:
+            if root_delta != ZERO:
+                raise ValueError(f"{a} - {b} would be both {delta} and {offset_a - offset_b}")
+            return False
+        self._parent[root_a] = root_b
+        self._offset[root_a] = root_delta
+        return True
 
-    def __setitem__(self, key: Variable | str, value: Expression[T]) -> None:
-        if not isinstance(key, Variable):
-            key = Variable(key)
-        self._kb[key] = value
 
-    def __contains__(self, item: Variable | str) -> bool:
-        if not isinstance(item, Variable):
-            item = Variable(item)
-        return item in self._kb
+@dataclass
+class _MidpointIndex:
+    """Midpoint facts seen during one pass, each stored as ``2*mid = a + b + k`` over roots."""
 
-    def items(self) -> Iterator[tuple[Variable, Expression[T]]]:
-        yield from self._kb.items()
+    by_ends: dict[frozenset[Variable], tuple[Variable, Offset]] = field(default_factory=dict)
+    by_mid_and_end: dict[tuple[Variable, Variable], tuple[Variable, Offset]] = field(
+        default_factory=dict
+    )
 
-    def equivalents(self, var_or_exp: Variable | Expression[T]) -> frozenset[Variable]:
-        result = set()
-        if isinstance(var_or_exp, Variable):
-            if var_or_exp not in self:
-                return frozenset(result)
-            expr = self[var_or_exp]
-            variable: Variable | None = var_or_exp
-        else:
-            expr = var_or_exp
-            variable = None
-        for v, e in self.items():
-            if variable == v:
-                continue
-            if e.is_equivalent_to(expr) or expr.is_equivalent_to(e):
-                result.add(v)
-        return frozenset(result)
 
-    def dependencies(self, variable: Variable, ignore_missing: bool = False, include_equivalents: bool = True) -> frozenset[Variable]:
-        results: set[Variable] = set()
-        to_expand: set[Variable] = {variable}
-        while to_expand:
-            var = next(iter(to_expand))
-            to_expand.remove(var)
-            if include_equivalents:
-                equiv = self.equivalents(var) - results
-                to_expand |= equiv
-                results |= equiv
-            if var not in self:
-                if ignore_missing:
-                    continue
+class PositionSolver:
+    def __init__(self, instructions: Iterable[tuple[Variable, Location]]) -> None:
+        self._groups: OffsetUnionFind = OffsetUnionFind()
+        self._midpoints: list[tuple[Variable, Variable, Variable]] = []
+        for variable, location in instructions:
+            try:
+                self._add(variable, location)
+            except ValueError as error:
                 raise ValueError(
-                    f"{variable!s} either directly or indirectly depends on {var!s}, "
-                    f"which is not in the knowledge base!"
-                )
-            new_deps = self[var].direct_dependencies - results
-            to_expand |= new_deps
-            results |= new_deps
-        return frozenset(results)
+                    f"`{variable} is {location}` contradicts an earlier instruction: {error}"
+                ) from error
+        while self._apply_midpoint_rules():
+            pass
 
-    def knowledge_related_to(self, variable: Variable | str) -> Self:
-        if not isinstance(variable, Variable):
-            variable = Variable(variable)
-        result = self.__class__()
-        if variable in self:
-            result[variable] = self[variable]
-            for v in self.dependencies(variable, ignore_missing=True):
-                if v in self:
-                    result[v] = self[v]
-        return result
+    def position(self, variable: Variable) -> Point:
+        root, offset = self._groups.find(variable)
+        origin_root, origin_offset = self._groups.find(ORIGIN)
+        if root != origin_root:
+            raise ValueError(f"{variable} is not determined by the instructions")
+        return (offset - origin_offset).to_point()
 
-    def simplify(self, variable: Variable | str) -> T:
-        if not isinstance(variable, Variable):
-            variable = Variable(variable)
-        if variable not in self:
-            raise KeyError(f"{variable!s} is not in the knowledge base!")
-        relevant_knowledge = self.knowledge_related_to(variable)
-        concrete: dict[Variable, T] = {
-            v: e.evaluate() for v, e in relevant_knowledge.items() if e.is_concrete
-        }
-        if not concrete:
-            raise ValueError(
-                f"Cannot simplify {variable!s} because there are no concrete values in its dependencies: "
-                f"{relevant_knowledge!s}"
-            )
-        to_simplify: list[Variable] = [variable]
-        simplifying: set[Variable] = {variable}
-        while to_simplify and variable not in concrete:
-            next_to_simplify: Variable = to_simplify.pop()
-            deps = self[next_to_simplify].direct_dependencies
-            all_concrete: bool = True
-            for dep in deps:
-                if dep not in concrete and dep not in simplifying:
-                    if all_concrete:
-                        # this is the first dependency to be non-concrete, so add back the variable
-                        to_simplify.append(next_to_simplify)
-                    all_concrete = False
-                    to_simplify.append(dep)
-                    simplifying.add(dep)
-            if all_concrete:
-                # next_to_simplify can be made concrete!
-                concrete[next_to_simplify] = self[next_to_simplify].evaluate_assignment(
-                    {dep: concrete[dep] for dep in deps}
-                )
-        if variable not in concrete:
-            raise RuntimeError(f"Could not simplify {variable!s}!")
-        return concrete[variable]
+    def _add(self, variable: Variable, location: Location) -> None:
+        match location:
+            case At(point=point):
+                self._groups.union(variable, ORIGIN, Offset.of(point))
+            case From(delta=delta, from_var=from_var):
+                self._groups.union(variable, from_var, delta)
+            case Between(v1=v1, v2=v2):
+                self._midpoints.append((variable, v1, v2))
+            case _:
+                raise TypeError(f"Unsupported location {location!r}")
 
-    def __str__(self):
-        knowledge: list[str] = []
-        for k, v in self.items():
-            knowledge.append(f"    {k!s}: {v!s},")
-        return f"KnowledgeBase {{\n{'\n'.join(knowledge)}}}\n"
+    def _apply_midpoint_rules(self) -> bool:
+        index = _MidpointIndex()
+        joined = False
+        for mid, a, b in self._midpoints:
+            joined |= self._apply_to_midpoint(mid, a, b, index)
+        return joined
+
+    def _apply_to_midpoint(
+        self, mid: Variable, a: Variable, b: Variable, index: _MidpointIndex
+    ) -> bool:
+        (mid, mid_offset), (a, a_offset), (b, b_offset) = map(self._groups.find, (mid, a, b))
+        k = a_offset + b_offset - mid_offset - mid_offset
+        if a == b:
+            return self._groups.union(mid, a, k.halved())
+        if mid == a:
+            return self._groups.union(mid, b, k)
+        if mid == b:
+            return self._groups.union(mid, a, k)
+        joined = self._congruence(mid, frozenset((a, b)), k, index)
+        return self._cancellation(mid, a, b, k, index) or joined
+
+    def _congruence(
+        self, mid: Variable, ends: frozenset[Variable], k: Offset, index: _MidpointIndex
+    ) -> bool:
+        if ends not in index.by_ends:
+            index.by_ends[ends] = (mid, k)
+            return False
+        other_mid, other_k = index.by_ends[ends]
+        return self._groups.union(mid, other_mid, (k - other_k).halved())
+
+    def _cancellation(
+        self, mid: Variable, a: Variable, b: Variable, k: Offset, index: _MidpointIndex
+    ) -> bool:
+        joined = False
+        for shared, other in ((a, b), (b, a)):
+            key = (mid, shared)
+            if key not in index.by_mid_and_end:
+                index.by_mid_and_end[key] = (other, k)
+                continue
+            other_before, k_before = index.by_mid_and_end[key]
+            joined |= self._groups.union(other, other_before, k_before - k)
+        return joined
+
+
+def solve(lines: list[str]) -> PositionSolver:
+    return PositionSolver(Location.parse(line.strip()) for line in lines if line.strip())
 
 
 @example(
@@ -431,11 +330,9 @@ D is between E and B
 )
 @challenge(day=7)
 def shovel_coordinates(lines: list[str]) -> str:
-    kb = KnowledgeBase(Location.parse(line.strip()) for line in lines)
-    return str(kb.simplify(Variable("SHOVEL")))
+    return str(solve(lines).position(Variable("SHOVEL")))
 
 
 @challenge.next_part()
 def x_coordinate(lines: list[str]) -> str:
-    kb = KnowledgeBase(Location.parse(line.strip()) for line in lines)
-    return str(kb.simplify(Variable("X")))
+    return str(solve(lines).position(Variable("X")))
