@@ -37,9 +37,10 @@ As he hands you the document from the inside of his hat, the Elf warns you to be
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Self
+from itertools import product
+from typing import Self, Any
 
 from aoc2026 import challenge, example
 
@@ -79,7 +80,7 @@ class Variable:
         return f"Variable({self.name!r})"
 
 
-class Expression[T](ABC):
+class Expression[T](ABC, Hashable):
     @property
     @abstractmethod
     def direct_dependencies(self) -> frozenset[Variable]:
@@ -101,9 +102,58 @@ class Expression[T](ABC):
                 )
         return self.evaluate_assignment({Variable(k): v for k, v in kwargs.items()})
 
+    def is_equivalent_to(self, other: Expression[T], /) -> bool:
+        return self == other
+
     @property
     def is_concrete(self) -> bool:
         return not self.direct_dependencies
+
+    def __and__(self, other: Expression[T]) -> "AndExpression[T]":
+        if isinstance(self, AndExpression) and isinstance(other, AndExpression):
+            return AndExpression(*(self.operands + other.operands))
+        elif isinstance(self, AndExpression):
+            return AndExpression(other, *self.operands)
+        elif isinstance(other, AndExpression):
+            return AndExpression(self, *other.operands)
+        return AndExpression(self, other)
+
+
+class AndExpression[T](Expression[T]):
+    def __init__(self, *operands: Expression[T]):
+        self.operands: tuple[Expression[T], ...] = operands
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, AndExpression) and frozenset(self.operands) == frozenset(other.operands)
+
+    def __hash__(self) -> int:
+        return hash(frozenset(self.operands))
+
+    def is_equivalent_to(self, other: Expression[T], /) -> bool:
+        if isinstance(other, AndExpression):
+            return any(e1.is_equivalent_to(e2) or e2.is_equivalent_to(e1) for e1, e2 in product(self.operands, other.operands))
+        else:
+            return any(other.is_equivalent_to(e) or e.is_equivalent_to(other) for e in self.operands)
+
+    @property
+    def is_concrete(self) -> bool:
+        return any(operand.is_concrete for operand in self.operands)
+
+    @property
+    def direct_dependencies(self) -> frozenset[Variable]:
+        result = set()
+        for operand in self.operands:
+            result |= operand.direct_dependencies
+        return frozenset(result)
+
+    def evaluate_assignment(self, assignments: Mapping[Variable, T], /) -> T:
+        for operand in self.operands:
+            if operand.is_concrete:
+                return operand.evaluate_assignment(assignments)
+        raise ValueError
+
+    def __str__(self) -> str:
+        return " and ".join(f"({op!s})" for op in self.operands)
 
 
 class Location(Expression[Point], ABC):
@@ -140,6 +190,12 @@ class At(Location):
     def __init__(self, point: Point):
         self.point: Point = point
 
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, At) and self.point == other.point
+
+    def __hash__(self) -> int:
+        return hash(self.point)
+
     @property
     def direct_dependencies(self) -> frozenset[Variable]:
         return frozenset()
@@ -154,6 +210,9 @@ class At(Location):
             return None
         return cls(Point(int(m.group("x")), int(m.group("y"))))
 
+    def __str__(self) -> str:
+        return f"at {self.point!s}"
+
 
 class From(Location):
     FROM_PATTERN = re.compile(
@@ -164,6 +223,12 @@ class From(Location):
         self.x_delta: int = x_delta
         self.y_delta: int = y_delta
         self.from_var: Variable = from_var
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, From) and self.from_var == other.from_var and self.x_delta == other.x_delta and self.y_delta == other.y_delta
+
+    def __hash__(self) -> int:
+        return hash((self.x_delta, self.y_delta, self.from_var))
 
     @property
     def direct_dependencies(self) -> frozenset[Variable]:
@@ -180,6 +245,9 @@ class From(Location):
             return None
         return cls(int(m.group("x")), int(m.group("y")), Variable(m.group("var")))
 
+    def __str__(self) -> str:
+        return f"{self.x_delta},{self.y_delta} from {self.from_var!s}"
+
 
 class Between(Location):
     BETWEEN_PATTERN = re.compile(
@@ -189,6 +257,12 @@ class Between(Location):
     def __init__(self, v1: Variable, v2: Variable):
         self.v1: Variable = v1
         self.v2: Variable = v2
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, Between) and {self.v1, self.v2} == {other.v1, other.v2}
+
+    def __hash__(self) -> int:
+        return hash((self.v1, self.v2))
 
     @classmethod
     def parse_location(cls, text: str) -> Self | None:
@@ -212,18 +286,28 @@ class Between(Location):
             )
         return Point(v1pos.x + xdelta // 2, v1pos.y + ydelta // 2)
 
+    def __str__(self) -> str:
+        return f"between {self.v1!s} and {self.v2!s}"
+
 
 class KnowledgeBase[T]:
-    def __init__(self, knowledge: Mapping[Variable, Expression[T]] | None = None):
-        if knowledge is None:
-            self._kb: dict[Variable, Expression[T]] = {}
-        else:
-            self._kb = dict(knowledge)
+    def __init__(self, knowledge: Iterable[tuple[Variable, Expression[T]]] = ()):
+        self._kb: dict[Variable, Expression[T]] = {}
+        for v, e in knowledge:
+            self.add(v, e)
 
     def __getitem__(self, item: Variable | str) -> Expression[T]:
         if not isinstance(item, Variable):
             item = Variable(item)
         return self._kb[item]
+
+    def add(self, item: Variable | str, value: Expression[T]):
+        if not isinstance(item, Variable):
+            item = Variable(item)
+        if item in self:
+            self[item] = self[item] & value
+        else:
+            self[item] = value
 
     def __setitem__(self, key: Variable | str, value: Expression[T]) -> None:
         if not isinstance(key, Variable):
@@ -238,13 +322,36 @@ class KnowledgeBase[T]:
     def items(self) -> Iterator[tuple[Variable, Expression[T]]]:
         yield from self._kb.items()
 
-    def dependencies(self, variable: Variable) -> frozenset[Variable]:
+    def equivalents(self, var_or_exp: Variable | Expression[T]) -> frozenset[Variable]:
+        result = set()
+        if isinstance(var_or_exp, Variable):
+            if var_or_exp not in self:
+                return frozenset(result)
+            expr = self[var_or_exp]
+            variable: Variable | None = var_or_exp
+        else:
+            expr = var_or_exp
+            variable = None
+        for v, e in self.items():
+            if variable == v:
+                continue
+            if e.is_equivalent_to(expr) or expr.is_equivalent_to(e):
+                result.add(v)
+        return frozenset(result)
+
+    def dependencies(self, variable: Variable, ignore_missing: bool = False, include_equivalents: bool = True) -> frozenset[Variable]:
         results: set[Variable] = set()
         to_expand: set[Variable] = {variable}
         while to_expand:
             var = next(iter(to_expand))
             to_expand.remove(var)
+            if include_equivalents:
+                equiv = self.equivalents(var) - results
+                to_expand |= equiv
+                results |= equiv
             if var not in self:
+                if ignore_missing:
+                    continue
                 raise ValueError(
                     f"{variable!s} either directly or indirectly depends on {var!s}, "
                     f"which is not in the knowledge base!"
@@ -260,8 +367,9 @@ class KnowledgeBase[T]:
         result = self.__class__()
         if variable in self:
             result[variable] = self[variable]
-            for v in self.dependencies(variable):
-                result[v] = self[v]
+            for v in self.dependencies(variable, ignore_missing=True):
+                if v in self:
+                    result[v] = self[v]
         return result
 
     def simplify(self, variable: Variable | str) -> T:
@@ -323,5 +431,11 @@ D is between E and B
 )
 @challenge(day=7)
 def shovel_coordinates(lines: list[str]) -> str:
-    kb = KnowledgeBase(dict(Location.parse(line.strip()) for line in lines))
+    kb = KnowledgeBase(Location.parse(line.strip()) for line in lines)
     return str(kb.simplify(Variable("SHOVEL")))
+
+
+@challenge.next_part()
+def x_coordinate(lines: list[str]) -> str:
+    kb = KnowledgeBase(Location.parse(line.strip()) for line in lines)
+    return str(kb.simplify(Variable("X")))
