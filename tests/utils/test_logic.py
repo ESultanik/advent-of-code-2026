@@ -10,6 +10,14 @@ def test_entailment() -> None:
     assert assignments[0] == {x: "bar"}
 
 
+def test_query() -> None:
+    x = Variable("x")
+    kb = KB()
+    kb.add(Rule(Fact("foo", x), Fact("bar", x)))
+    kb.add(Fact("foo", 123))
+    assignments = list(kb.query(Fact("bar", 123)))
+    assert len(assignments) == 1
+
 def test_facts() -> None:
     fact = Fact("parent", "tom", "bob")
     x = Variable("X")

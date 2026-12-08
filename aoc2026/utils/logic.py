@@ -7,10 +7,10 @@ Atom = str | int | bytes | float | None | bool
 
 
 class Assignment[T: Hashable = Atom](Mapping["Variable", T]):
-    def __init__(self, assignment: Iterable[tuple[Variable, T]] | Mapping[Variable, T] = (), /, **kwargs: T) -> None:
+    def __init__(self, assignment: Iterable[tuple[Variable, T | Variable]] | Mapping[Variable, T | Variable] = (), /, **kwargs: T) -> None:
         if isinstance(assignment, Mapping):
             assignment = assignment.items()
-        self._assignment: dict[Variable, T] = {
+        self._assignment: dict[Variable, T | Variable] = {
             k: v
             for k, v in assignment
         }
@@ -20,7 +20,7 @@ class Assignment[T: Hashable = Atom](Mapping["Variable", T]):
                 raise ValueError(f"Assignment variable {k!r} from kwargs already exists")
             self._assignment[variable] = v
 
-    def __getitem__(self, key: Variable, /) -> T:
+    def __getitem__(self, key: Variable, /) -> T | Variable:
         return self._assignment[key]
 
     def __len__(self) -> int:
@@ -37,9 +37,9 @@ class Assignment[T: Hashable = Atom](Mapping["Variable", T]):
 
 
 class Fact[T: Hashable = Atom](Sequence[T]):
-    def __init__(self, name: str, *literals: T) -> None:
+    def __init__(self, name: str, *literals: T | Variable) -> None:
         self.name = name
-        self._literals: tuple[T, ...] = literals
+        self._literals: tuple[T | Variable, ...] = literals
 
     def __hash__(self) -> int:
         return hash((self.name, self._literals))
@@ -78,10 +78,9 @@ class Fact[T: Hashable = Atom](Sequence[T]):
         for i, literal in enumerate(self._literals):
             if isinstance(literal, Variable):
                 value = fact._literals[i]
-                if not isinstance(value, Variable):
-                    if literal in assignment and value != assignment[literal]:
-                        return None
-                    assignment[literal] = value
+                if literal in assignment and value != assignment[literal]:
+                    return None
+                assignment[literal] = value
         return Assignment(assignment)
 
     def __getitem__(self, index: int) -> T:
@@ -115,6 +114,20 @@ class Rule[T: Hashable = Atom]:
     def body_variables(self) -> frozenset[Variable]:
         return frozenset(v for b in self.body for v in b.free_variables)
 
+    @property
+    def is_grounded(self) -> bool:
+        return len(self.head_variables) == 0 and len(self.body_variables) == 0
+
+    def apply(self, assignment: Assignment[T]) -> Self:
+        head = self.head.apply(assignment)
+        bodies: list[Fact[T]] = [
+            body.apply(assignment) for body in self.body
+        ]
+        return self.__class__(head, bodies[0], *bodies[1:])
+
+    def make_compatible_with(self, fact: Fact[T], /) -> Assignment[T] | None:
+        return self.head.make_compatible_with(fact)
+
     def __str__(self) -> str:
         return f"{self.head!s} :- {', '.join(map(str, self.body))}"
 
@@ -146,6 +159,24 @@ class KB[T: Hashable = Atom]:
             self.rules.setdefault(fact_or_rule.head.name, OrderedSet()).add(fact_or_rule)
         else:
             raise ValueError(f"Unknown fact or rule type {type(fact_or_rule)}: {fact_or_rule!r}")
+
+    def query(self, fact: Fact[T]) -> Iterator[Assignment[T]]:
+        yielded: set[Assignment[T]] = set()
+        for assignment in self.entails(fact):
+            if assignment in yielded:
+                continue
+            yielded.add(assignment)
+            yield assignment
+        if fact.name not in self.rules:
+            return
+        for rule in self.rules[fact.name]:
+            assignment = rule.make_compatible_with(fact)
+            if assignment is None:
+                continue
+            applied = rule.apply(assignment)
+            if applied.is_grounded and assignment is not None and assignment not in yielded:
+                yield assignment
+                yielded.add(assignment)
 
     def __str__(self) -> str:
         lines: list[str] = [f"{f!s}." for facts in self.facts.values() for f in facts] + [
