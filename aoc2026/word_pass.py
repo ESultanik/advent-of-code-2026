@@ -81,7 +81,21 @@ So, in this example, the password is dceacbed.
 Using the seed, password start, and password length given to you by the Elves, what is the password?
 """
 
+from math import isqrt
+
 from aoc2026 import challenge, example
+
+
+def calculate_password(seed: str, start: int, length: int) -> str:
+    return "".join(source_character(seed, start + i) for i in range(length))
+
+
+def parse_input(lines: list[str]) -> tuple[str, int, int]:
+    return (
+        lines[0].split(": ")[-1].strip(),
+        int(lines[1].split(": ")[-1]) - 1,
+        int(lines[2].split(": ")[-1]),
+    )
 
 
 @example(
@@ -94,20 +108,42 @@ Password length: 8
 )
 @challenge(day=8)
 def password(lines: list[str]) -> str:
-    seed = lines[0].split(": ")[-1].strip()
-    start = int(lines[1].split(": ")[-1]) - 1
-    length = int(lines[2].split(": ")[-1])
+    return calculate_password(*parse_input(lines))
 
-    offset = 0
 
-    i = 0
-    while offset + len(seed) < start + length:
-        seed += "".join(reversed(seed[i - offset : i - offset + i + 1]))
-        i += 1
-        if len(seed) > length:
-            delta = len(seed) - length
-            if i - offset - delta >= 0:
-                offset += delta
-                seed = seed[delta:]
+def source_index(seed: str, i: int) -> int:
+    # After step n the string has len(seed) + n(n+1)/2 letters, so letter i was
+    # appended on the smallest step n where that length exceeds i
+    step = (isqrt(8 * (i - len(seed)) + 1) + 1) // 2
+    offset_in_step = i - (len(seed) + (step - 1) * step // 2)
+    # Step n appends 0-indexed letters n-1 through 2n-2 in reverse order
+    return 2 * step - 2 - offset_in_step
 
-    return str(seed[start - offset : start - offset + length])
+
+def source_character(seed: str, i: int) -> str:
+    while i >= len(seed):
+        i = source_index(seed, i)
+    return seed[i]
+
+
+"""
+--- Part Two ---
+The pass facility warden says the pass password word does not pass. The Elves look worried for a moment, but then realize they forgot to tell you about a recent change to the security protocol:
+
+You need to add 100000000000000 to the "Password start" value.
+
+So, using the same example as before:
+
+Seed: abcde
+Password start: 60
+Password length: 8
+The actual password start value you would need to use in this example is 100000000000060. After running the string extension algorithm a bit longer, you can find the correct password in the extended string by looking at the 8 letters starting with the 100000000000060th letter: edebcaac.
+
+Add 100000000000000 to your password start. What is the new password?
+"""
+
+
+@challenge.next_part(result="edebcaac")
+def new_password(lines: list[str]) -> str:
+    seed, start, length = parse_input(lines)
+    return calculate_password(seed, start + 100_000_000_000_000, length)
