@@ -1,4 +1,4 @@
-from aoc2026.utils.logic import KB, Fact, Rule, Variable
+from aoc2026.utils.logic import KB, Fact, QualifiedFact, Rule, Variable
 
 
 def test_entailment() -> None:
@@ -19,13 +19,19 @@ def test_query() -> None:
     assert len(assignments) == 1
 
 def test_facts() -> None:
-    fact = Fact("parent", "tom", "bob")
+    kb = KB()
+    for p1, p2 in [
+            ("pam", "bob"),
+            ("tom", "bob"),
+            ("bob", "ann"),
+            ("bob", "pat")
+    ]:
+        kb.add(Fact("parent", p1, p2))
     x = Variable("X")
     y = Variable("Y")
     z = Variable("Z")
-    rule = Rule(Fact("grandparent", x, z), Fact("parent", x, y), Fact("parent", y, z))
-    kb = KB()
-    kb.add(fact)
-    kb.add(rule)
+    kb.add(Rule(QualifiedFact("grandparent", x, z), QualifiedFact("parent", x, y), QualifiedFact("parent", y, z)))
     print(str(kb))
-    print(kb.query(fact))
+    who = Variable("Who")
+    for asmt in kb.query(QualifiedFact("grandparent", "tom", who)):
+        print(str(asmt))
