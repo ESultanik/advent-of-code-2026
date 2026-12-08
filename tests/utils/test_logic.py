@@ -28,3 +28,4 @@ def test_facts() -> None:
     kb.add(fact)
     kb.add(rule)
     print(str(kb))
+    print(kb.query(fact))

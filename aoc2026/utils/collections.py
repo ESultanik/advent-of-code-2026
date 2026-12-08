@@ -33,7 +33,7 @@ class Doubleton[H: Hashable](AbstractSet[H]):
         return f"({self.v1!r}, {self.v2!r})"
 
 
-class OrderedSet[H](MutableSet[H]):  # type: ignore
+class OrderedSet[H: Hashable](MutableSet[H]):  # type: ignore
     def __init__(self, *items: H):
         self._items: OrderedDict[H, H] = OrderedDict()
         for i in items:
