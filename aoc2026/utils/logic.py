@@ -1,8 +1,39 @@
-from collections.abc import Hashable, Iterator, Sequence
+from collections.abc import Sequence
+from typing import Hashable, Iterable, Iterator, Mapping, Self
 
 from aoc2026.utils.collections import OrderedSet
 
 Atom = str | int | bytes | float | None | bool
+
+
+class Assignment[T: Hashable = Atom](Mapping["Variable", T]):
+    def __init__(self, assignment: Iterable[tuple[Variable, T]] | Mapping[Variable, T] = (), /, **kwargs: T) -> None:
+        if isinstance(assignment, Mapping):
+            assignment = assignment.items()
+        self._assignment: dict[Variable, T] = {
+            k: v
+            for k, v in assignment
+        }
+        for k, v in kwargs.items():
+            variable = Variable(k)
+            if variable in self._assignment:
+                raise ValueError(f"Assignment variable {k!r} from kwargs already exists")
+            self._assignment[variable] = v
+
+    def __getitem__(self, key: Variable, /) -> T:
+        return self._assignment[key]
+
+    def __len__(self) -> int:
+        return len(self._assignment)
+
+    def __iter__(self) -> Iterator[Variable]:
+        return iter(self._assignment)
+
+    def __hash__(self) -> int:
+        return hash(tuple(p for p in sorted(self._assignment.items())))
+
+    def __str__(self) -> str:
+        return repr(self._assignment)
 
 
 class Fact[T: Hashable = Atom](Sequence[T]):
@@ -28,6 +59,30 @@ class Fact[T: Hashable = Atom](Sequence[T]):
             return False
         except StopIteration:
             return True
+
+    def apply(self, assignment: Assignment[T]) -> Self:
+        new_literals: list[T] = []
+        for literal in self._literals:
+            if isinstance(literal, Variable) and literal in assignment:
+                new_literals.append(assignment[literal])
+            else:
+                new_literals.append(literal)
+        return self.__class__(*new_literals)
+
+    def make_compatible_with(self, fact: Fact[T]) -> Assignment[T] | None:
+        if fact.name != self.name or len(self._literals) != len(fact._literals):
+            return None
+        elif self.is_grounded:
+            return Assignment()
+        assignment: dict[Variable, T] = {}
+        for i, literal in enumerate(self._literals):
+            if isinstance(literal, Variable):
+                value = fact._literals[i]
+                if not isinstance(value, Variable):
+                    if literal in assignment and value != assignment[literal]:
+                        return None
+                    assignment[literal] = value
+        return Assignment(assignment)
 
     def __getitem__(self, index: int) -> T:
         return self._literals[index]
@@ -68,6 +123,21 @@ class KB[T: Hashable = Atom]:
     def __init__(self):
         self.facts: dict[str, OrderedSet[Fact[T]]] = {}
         self.rules: dict[str, OrderedSet[Rule[T]]] = {}
+
+    def entails(self, fact: Fact[T]) -> Iterator[Assignment[T]]:
+        free_variables = frozenset(fact.free_variables)
+        if not free_variables:
+            # the fact is grounded, so it needs no assignment
+            yield Assignment()
+            return
+        elif not fact.name in self.facts:
+            return
+        yielded: set[Assignment[T]] = set()
+        for f in self.facts[fact.name]:
+            assignment = fact.make_compatible_with(f)
+            if assignment is not None and assignment not in yielded:
+                yield assignment
+                yielded.add(assignment)
 
     def add(self, fact_or_rule: Fact[T] | Rule[T], /) -> None:
         if isinstance(fact_or_rule, Fact):
