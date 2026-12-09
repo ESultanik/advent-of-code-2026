@@ -1,8 +1,7 @@
-from abc import ABC, abstractmethod
-from collections.abc import Sequence
-from dataclasses import dataclass
+from abc import ABC
+from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from itertools import islice
-from typing import Generator, Hashable, Iterable, Iterator, Mapping, Self
+from typing import Protocol, Self
 
 from aoc2026.utils.collections import OrderedSet
 
@@ -13,14 +12,29 @@ class UnionError(ValueError):
     pass
 
 
-class Assignment[T: Hashable = Atom](Mapping["Variable", T | "Variable"]):
-    def __init__(self, assignment: Iterable[tuple[Variable, T | Variable]] | Mapping[Variable, T | Variable] = (), /, **kwargs: T) -> None:
+class Qualifiable(Protocol):
+    @property
+    def free_variables(self) -> Iterator[Variable]: ...
+
+    @property
+    def is_grounded(self) -> bool:
+        try:
+            _ = next(iter(self.free_variables))
+            return False
+        except StopIteration:
+            return True
+
+
+class Assignment[T: Hashable = Atom](Mapping["Variable", T | "Variable"], Qualifiable):
+    def __init__(
+        self,
+        assignment: Iterable[tuple[Variable, T | Variable]] | Mapping[Variable, T | Variable] = (),
+        /,
+        **kwargs: T,
+    ) -> None:
         if isinstance(assignment, Mapping):
             assignment = assignment.items()
-        self._assignment: dict[Variable, T | Variable] = {
-            k: v
-            for k, v in assignment
-        }
+        self._assignment: dict[Variable, T | Variable] = {k: v for k, v in assignment}
         for k, v in kwargs.items():
             variable = Variable(k)
             if variable in self._assignment:
@@ -33,21 +47,15 @@ class Assignment[T: Hashable = Atom](Mapping["Variable", T | "Variable"]):
             if isinstance(value, Variable):
                 yield v
 
-    @property
-    def is_grounded(self) -> bool:
-        try:
-            _ = next(iter(self.free_variables))
-            return False
-        except StopIteration:
-            return True
-
     def __or__(self, other: Assignment[T]) -> Self:
         for v, value in self.items():
             if v not in other:
                 continue
             other_value = other[v]
             if value != other_value:
-                raise UnionError(f"{self!r}[{v!r}] = {value!r} but {other!r}[{v!r}] = {other_value!r}")
+                raise UnionError(
+                    f"{self!r}[{v!r}] = {value!r} but {other!r}[{v!r}] = {other_value!r}"
+                )
         return self.__class__((self._assignment | other._assignment).items())
 
     def __getitem__(self, key: Variable, /) -> T | Variable:
@@ -65,85 +73,110 @@ class Assignment[T: Hashable = Atom](Mapping["Variable", T | "Variable"]):
     def __str__(self) -> str:
         if len(self._assignment) == 0:
             return "true"
-        lines: list[str] = [
-            f"{v!s} = {value!s}"
-            for v, value in self._assignment.items()
-        ]
+        lines: list[str] = [f"{v!s} = {value!s}" for v, value in self._assignment.items()]
         return ", ".join(lines)
 
 
-class Clause[T: Hashable = Atom](ABC, Hashable):
-    def __init__(self, name: str) -> None:
-        self.name: str = name
-
-    @property
-    @abstractmethod
-    def free_variables(self) -> Iterator[Variable]:
-        raise NotImplementedError
-
-    @property
-    @abstractmethod
-    def is_grounded(self) -> bool:
-        raise NotImplementedError
-
-    @abstractmethod
-    def apply(self, assignment: Assignment[T]) -> Self:
-        raise NotImplementedError
-
-    @abstractmethod
-    def make_compatible_with(self, fact: Fact[T], /) -> Assignment[T] | None:
-        raise NotImplementedError
-
-
-
-class Fact[T: Hashable = Atom](Sequence[T], Clause[T]):
-    def __init__(self, name: str, *literals: T | Variable) -> None:
-        super().__init__(name)
-        self._literals: tuple[T | Variable, ...] = literals
-
-    def __hash__(self) -> int:
-        return hash((self.name, self._literals))
+class Predicate[T: Hashable = Atom](ABC, Hashable, Qualifiable, Sequence[T]):
+    def __init__(self, *literals: T | Variable) -> None:
+        self.literals: tuple[T | Variable] = tuple(literals)
 
     @property
     def free_variables(self) -> Iterator[Variable]:
         yielded: set[Variable] = set()
-        for literal in self._literals:
+        for literal in self.literals:
             if isinstance(literal, Variable) and literal not in yielded:
                 yield literal
                 yielded.add(literal)
 
     @property
-    def is_grounded(self) -> bool:
-        try:
-            _ = next(iter(self.free_variables))
-            return False
-        except StopIteration:
-            return True
+    def name(self) -> Hashable:
+        return self.__class__.__name__
 
     def apply(self, assignment: Assignment[T]) -> Self:
         new_literals: list[T] = []
-        for literal in self._literals:
+        for literal in self.literals:
             if isinstance(literal, Variable) and literal in assignment:
                 new_literals.append(assignment[literal])
             else:
                 new_literals.append(literal)
-        return self.__class__(self.name, *new_literals)
+        return self.__class__(*new_literals)
 
-    def make_compatible_with(self, fact: Fact[T], /) -> Assignment[T] | None:
-        if fact.name != self.name or len(self._literals) != len(fact._literals):
+    def make_compatible_with(self, fact: Predicate[T], /) -> Assignment[T] | None:
+        if fact.name != self.name or len(self.literals) != len(fact.literals):
             return None
-        elif self.is_grounded:
+        elif all(
+            not isinstance(l1, Variable) and not isinstance(l2, Variable) and l1 == l2
+            for l1, l2 in zip(self.literals, fact.literals)
+        ):
             return Assignment()
         assignment: dict[Variable, T] = {}
-        for i, literal in enumerate(self._literals):
+        for i, literal in enumerate(self.literals):
             if isinstance(literal, Variable):
-                value = fact._literals[i]
+                value = fact.literals[i]
                 if literal in assignment and value != assignment[literal]:
                     return None
                 assignment[literal] = value
         return Assignment(assignment)
 
-    def entailed_by(self, *facts: Fact[T]) -> Iterator[Assignment[T]]:
+    def __eq__(self, value: object, /) -> bool:
+        return isinstance(value, self.__class__) and self.literals == value.literals
+
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    def __str__(self) -> str:
+        return f"{self.name}({', '.join(map(str, self.literals))})"
+
+    def __getitem__(self, index: int) -> T:
+        return self.literals[index]
+
+    def __len__(self) -> int:
+        return len(self.literals)
+
+
+class NamedPredicate[T: Hashable = Atom, N: Hashable = str](Predicate[T]):
+    def __init__(self, name: N, *literals: T | Variable) -> None:
+        super().__init__(*literals)
+        self._name: N = name
+
+    @property
+    def name(self) -> N:
+        return self._name
+
+
+class Clause[T: Hashable = Atom](Predicate[T]):
+    def __init__(self, head: Predicate[T], /, *body: Predicate[T]) -> None:
+        super().__init__(*head.literals)
+        self.head: Predicate[T] = head
+        self.body: tuple[Predicate[T], ...] = body
+
+    def __hash__(self) -> int:
+        return hash((self.head, self.body))
+
+    @property
+    def name(self) -> Hashable:
+        return self.head.name
+
+    @property
+    def is_fact(self) -> bool:
+        return len(self.body) == 0
+
+    def __str__(self) -> str:
+        if self.is_fact:
+            return f"{self.head!s}."
+        else:
+            return f"{self.head!s} :- {', '.join(map(str, self.body))}."
+
+    def apply(self, assignment: Assignment[T]) -> Self:
+        return self.__class__(
+            self.head.apply(assignment), *(b.apply(assignment) for b in self.body)
+        )
+
+    def make_compatible_with(self, fact: Predicate[T], /) -> Assignment[T] | None:
+        return self.head.make_compatible_with(fact)
+
+    def entailed_by(self, *facts: Predicate[T]) -> Iterator[Assignment[T]]:
         yielded: set[Assignment[T]] = set()
         for fact in facts:
             asmt = self.make_compatible_with(fact)
@@ -151,19 +184,18 @@ class Fact[T: Hashable = Atom](Sequence[T], Clause[T]):
                 yield asmt
                 yielded.add(asmt)
 
-    def __getitem__(self, index: int) -> T:
-        return self._literals[index]
 
-    def __len__(self) -> int:
-        return len(self._literals)
-
-    def __str__(self) -> str:
-        return f"{self.name}({', '.join(map(str, self._literals))})"
-
-
-class Variable:
+class Variable(Qualifiable):
     def __init__(self, name: str, /) -> None:
         self.name: str = name
+
+    @property
+    def free_variables(self) -> Iterator[Variable]:
+        yield self
+
+    @property
+    def is_grounded(self) -> bool:
+        return False
 
     def __lt__(self, other: Variable) -> bool:
         return self.name < other.name
@@ -181,131 +213,10 @@ class Variable:
         return f"{self.__class__.__name__}({self.name!r})"
 
 
-class QualifiedFact[T: Hashable = Atom](Fact[T | Variable]):
-    pass
-
-
-class Rule[T: Hashable = Atom](Clause[T]):
-    def __init__(self, head: QualifiedFact[T], body: QualifiedFact[T], /, *body_rest: QualifiedFact[T]) -> None:
-        super().__init__(head.name)
-        self.head: QualifiedFact[T] = head
-        self.body: tuple[QualifiedFact[T], ...] = (body, *body_rest)
-
-    @property
-    def free_variables(self) -> Iterator[Variable]:
-        yield from self.head_variables | self.body_variables
-
-    def __hash__(self) -> int:
-        return hash((self.head, self.body))
-
-    @property
-    def head_variables(self) -> frozenset[Variable]:
-        return frozenset(self.head.free_variables)
-
-    @property
-    def body_variables(self) -> frozenset[Variable]:
-        return frozenset(v for b in self.body for v in b.free_variables)
-
-    @property
-    def is_grounded(self) -> bool:
-        return len(self.head_variables) == 0 and len(self.body_variables) == 0
-
-    def make_compatible_with(self, fact: Fact[T], /) -> Assignment[T] | None:
-        return self.head.make_compatible_with(fact)
-
-    def apply(self, assignment: Assignment[T]) -> Self:
-        head = self.head.apply(assignment)
-        bodies: list[QualifiedFact[T]] = [
-            body.apply(assignment) for body in self.body
-        ]
-        return self.__class__(head, bodies[0], *bodies[1:])
-
-    def __str__(self) -> str:
-        return f"{self.head!s} :- {', '.join(map(str, self.body))}"
-
-
-_NextAssignment = object()
-OK = object()
-_QueryGenerator = Generator["_Query[T] | Assignment[T] | _NextAssignment", "Assignment[T] | OK", None]
-
-
-class _Query[T]:
-    def __init__(self, kb: "KB", fact: Fact[T], parent: _Query[T] | None = None) -> None:
-        self.kb: KB = kb
-        self.fact: Fact = fact
-        self.parent: _Query | None = parent
-
-    def __hash__(self) -> int:
-        return hash((self.fact, self.kb))
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, _Query) and self.fact == other.fact and self.kb == other.kb
-
-    def query(self) -> _QueryGenerator:
-        print(f"Query: {self.fact!s} in:\n{self.kb!s}")
-        yielded: set[Assignment[T]] = set()
-        for assignment in self.kb.entails(self.fact):
-            if assignment in yielded:
-                continue
-            yielded.add(assignment)
-            print(f"Concrete assignment for {self.fact!s}: {assignment!s}")
-            _ = yield assignment
-        if self.fact.name not in self.kb.rules:
-            return
-        for rule in self.kb.rules[self.fact.name]:
-            assignment = rule.make_compatible_with(self.fact)
-            if assignment is None:
-                continue
-            applied = rule.apply(assignment)
-            sub_assignments: list[tuple[Assignment[T], KB[T]]] = [(assignment, self.kb)]
-
-            while True:
-                while len(sub_assignments) <= len(applied.body):
-                    valid = False
-                    body_clause = rule.body[len(sub_assignments)-1].apply(sub_assignments[-1][0])
-                    try:
-                        sa: Assignment[T] = yield _Query(sub_assignments[-1][1], body_clause, self)
-                    except StopIteration:
-                        break
-                    while True:
-                        try:
-                            sa |= sub_assignments[-1][0]
-                            valid = True
-                            break
-                        except UnionError:
-                            pass
-                        try:
-                            sa = yield _NextAssignment
-                        except StopIteration:
-                            break
-                    if not valid:
-                        break
-                    new_kb = KB(sub_assignments[-1][1])
-                    new_kb.add(body_clause.apply(sa))
-                    sub_assignments.append((sa, new_kb))
-                if len(sub_assignments) <= len(applied.body):
-                    # there was no valid set of assignments
-                    break
-
-                while True:
-                    try:
-                        sa = yield _NextAssignment
-                        sa |= sub_assignments[-1][0]
-                    except StopIteration:
-                        sub_assignments.pop()
-                        break
-                    except UnionError:
-                        continue
-                    if sa not in yielded:
-                        print(f"Assignment for {self.fact!s}: {assignment!s}")
-                        _ = yield sa
-                        yielded.add(sa)
-
-
-class KB[T: Hashable = Atom](Sequence[Clause[T]]):
-    def __init__(self, clauses: Iterable[Clause[T]] = ()):
-        self.facts: dict[str, OrderedSet[Fact[T]]] = {}
-        self.rules: dict[str, OrderedSet[Rule[T]]] = {}
+class KB[T: Hashable = Atom](Sequence[Predicate[T]]):
+    def __init__(self, clauses: Iterable[Predicate[T]] = ()):
+        self.facts: dict[Hashable, OrderedSet[Predicate[T]]] = {}
+        self.rules: dict[Hashable, OrderedSet[Clause[T]]] = {}
         for clause in clauses:
             self.add(clause)
 
@@ -338,7 +249,7 @@ class KB[T: Hashable = Atom](Sequence[Clause[T]]):
             index -= len(rules)
         raise IndexError(index)
 
-    def __iter__(self) -> Iterator[Clause[T]]:
+    def __iter__(self) -> Iterator[Predicate[T]]:
         for facts in self.facts.values():
             yield from facts
         for rules in self.rules.values():
@@ -353,70 +264,66 @@ class KB[T: Hashable = Atom](Sequence[Clause[T]]):
     def __eq__(self, other: object) -> bool:
         return isinstance(other, KB) and self.facts == other.facts and self.rules == other.rules
 
-    def entails(self, fact: Fact[T]) -> Iterator[Assignment[T]]:
-        if fact.name not in self.facts:
-            return
-        yield from fact.entailed_by(*self.facts[fact.name])
-
-    def add(self, clause: Clause[T], /) -> None:
-        if isinstance(clause, Fact):
+    def add(self, clause: Predicate[T], /) -> None:
+        if isinstance(clause, Clause) and not clause.is_fact:
+            self.rules.setdefault(clause.head.name, OrderedSet()).add(clause)
+        else:
             if not clause.is_grounded:
                 raise ValueError(f"Fact {clause!s} is not grounded")
             self.facts.setdefault(clause.name, OrderedSet()).add(clause)
-        elif isinstance(clause, Rule):
-            self.rules.setdefault(clause.head.name, OrderedSet()).add(clause)
-        else:
-            raise ValueError(f"Unknown fact or rule type {type(clause)}: {clause!r}")
 
-    def query(self, fact: Fact[T]) -> Iterator[Assignment[T]]:
-        @dataclass(slots=True)
-        class QueryStackFrame:
-            query: _QueryGenerator
-            waiter: "QueryStackFrame | None" = None
-            next_waiter_value: Assignment[T] | None = None
-
-        query_stack: list[QueryStackFrame] = [QueryStackFrame(_Query(self, fact).query())]
-
-        while query_stack:
-            frame = query_stack[-1]
-            if frame.next_waiter_value is not None:
-                assert frame.waiter is not None
-                try:
-                    asmt_or_query = frame.waiter.query.send(frame.next_waiter_value)
-                    frame.next_waiter_value = None
-                except StopIteration:
-                    frame.query.close()
-                    query_stack.pop()
+    def query(self, predicate: Predicate[T]) -> Iterator[Assignment[T]]:
+        yielded: set[Assignment[T]] = set()
+        if predicate.name in self.facts:
+            for fact in self.facts[predicate.name]:
+                asmt = predicate.make_compatible_with(fact)
+                if asmt is not None and asmt not in yielded:
+                    yield asmt
+                    yielded.add(asmt)
+        elif predicate.name in self.rules:
+            for rule in self.rules[predicate.name]:
+                asmt = predicate.make_compatible_with(rule.head)
+                if asmt is None:
                     continue
-                frame = frame.waiter
-            else:
-                try:
-                    asmt_or_query = next(frame.query)
-                except StopIteration:
-                    waiter = frame.waiter
-                    while waiter is not None:
+                assignments: list[tuple[Iterator[Assignment[T]] | None, Assignment[T], KB[T]]] = [
+                    (None, asmt, self)
+                ]
+                while assignments:
+                    query_iter, asmt, kb = assignments[-1]
+                    if len(assignments) <= len(rule.body):
+                        body_index = len(assignments) - 1
+                        b = rule.body[body_index]
+                        b = b.apply(assignments[-1][1])
+                        q = kb.query(b)
                         try:
-                            waiter.query.throw(StopIteration)
+                            next_asmt = next(q)
+                            next_asmt |= asmt
                         except StopIteration:
-                            waiter = waiter.waiter
-                            query_stack.pop()
-                    query_stack.pop()
-                    continue
-            if isinstance(asmt_or_query, _Query):
-                query_stack.append(QueryStackFrame(asmt_or_query.query(), frame))
-            elif asmt_or_query is _NextAssignment:
-                pass
-            elif isinstance(asmt_or_query, Assignment):
-                if frame.waiter is not None:
-                    frame.next_waiter_value = asmt_or_query
-                    breakpoint()
-                else:
-                    yield asmt_or_query
-            else:
-                raise TypeError(f"Unknown query result type {type(asmt_or_query)}: {asmt_or_query!r}")
+                            assignments.pop()
+                            break
+                        except UnionError:
+                            continue
+                        if len(assignments) == len(rule.body) + 1:
+                            yield next_asmt
+                        new_kb = KB(kb)
+                        new_kb.add(b.apply(next_asmt))
+                        assignments.append((q, next_asmt, new_kb))
+                    else:
+                        try:
+                            next_asmt = next(query_iter)  # type: ignore
+                            next_asmt |= asmt
+                        except StopIteration:
+                            assignments.pop()
+                            break
+                        except UnionError:
+                            continue
+                        if next_asmt not in yielded:
+                            yield next_asmt
+                            yielded.add(next_asmt)
+                        assignments[-1] = (query_iter, next_asmt, kb)
 
     def __str__(self) -> str:
-        lines: list[str] = [f"{f!s}." for facts in self.facts.values() for f in facts] + [
-            f"{rule!s}." for rules in self.rules.values() for rule in rules
+        lines: list[str] = [str(f) for facts in self.facts.values() for f in facts] + [
+            str(rule) for rules in self.rules.values() for rule in rules
         ]
         return "\n".join(lines)
