@@ -107,13 +107,11 @@ LJLJL----J
 Deduce the shapes of as many damaged traces as you can on the soft serve machine's mainboard. How many microseconds would it take to print a partially-repaired mainboard with as many traces as you can deduce?
 """
 
-import heapq
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from enum import Enum
 from typing import Self, override
 
 from aoc2026 import challenge, example
-from aoc2026.utils.disjoint_set import DisjointSet
 
 
 class Neighbor(Enum):
@@ -264,64 +262,6 @@ class Position:
         return f"<{self!s}>"
 
 
-class SearchNode:
-    __slots__ = "heuristic", "loops", "mb", "path_cost"
-
-    def __init__(self, mb: Mainboard, loops: DisjointSet[Position] | None = None):
-        self.mb = mb
-        if loops is None:
-            self.loops = DisjointSet[Position]()
-            for p in mb.positions.values():
-                if p.trace != Trace.OBSTRUCTION and p.trace != Trace.DAMAGED:
-                    self.loops.add(p)
-                for n in p.definite_neighbors.values():
-                    self.loops.union(p, n)
-        else:
-            self.loops = loops
-        self.path_cost = self.mb.rows * self.mb.cols - len(self.mb.damaged_positions)
-        self.heuristic = len(self.loops) - 1
-
-    @property
-    def f_cost(self) -> int:
-        return self.path_cost + self.heuristic
-
-    def __lt__(self, other: SearchNode) -> bool:
-        return self.f_cost < other.f_cost
-
-    def successors(self) -> Iterator[Self]:
-        if not self.mb.damaged_positions:
-            return
-        positions = set(self.mb.damaged_positions)
-        yielded = False
-        while not yielded:
-            pos = min(positions)
-            positions.remove(pos)
-            for trace in self.mb[pos].possible_traces:
-                copy = self.mb.copy()
-                copy.set(pos[0], pos[1], trace)
-                copy.deduce()
-                new_loops = self.loops.copy()
-                copy_p = copy[pos]
-                for n in copy_p.definite_neighbors.values():
-                    new_loops.union(copy_p, n)
-                yield self.__class__(copy)
-                yielded = True
-
-
-def search(mb: Mainboard) -> Mainboard:
-    queue: list[SearchNode] = [SearchNode(mb)]
-
-    while queue:
-        node = heapq.heappop(queue)
-        print(f"path_cost: {node.path_cost}\theuristic: {node.heuristic}")
-        if node.heuristic == 0:
-            return node.mb
-        for successor in node.successors():
-            heapq.heappush(queue, successor)
-
-    raise RuntimeError
-
-
 class Mainboard:
     def __init__(self, rows: int, cols: int):
         self.rows = rows
@@ -330,12 +270,6 @@ class Mainboard:
         self.damaged_positions: set[tuple[int, int]] = {
             (row, col) for row in range(rows) for col in range(cols)
         }
-
-    def copy(self) -> Self:
-        cp = self.__class__(rows=self.rows, cols=self.cols)
-        for (row, col), p in self.positions.items():
-            cp.set(row, col, p.trace)
-        return cp
 
     @property
     def print_time(self) -> int:
@@ -358,40 +292,6 @@ class Mainboard:
         if trace != Trace.DAMAGED:
             self.positions[(row, col)] = new_pos
         return new_pos
-
-    # def repair(self):
-    #     self.deduce()
-    #     loops = DisjointSet[Position]()
-    #     for p in self.positions.values():
-    #         if p.trace == Trace.OBSTRUCTION or p.trace == Trace.DAMAGED:
-    #             continue
-    #         loops.add(p)
-    #         for _, neighbor in p.unobstructed_neighbors.items():
-    #             if p.is_connected_to(neighbor):
-    #                 loops.union(p, neighbor)
-    #     work: list[tuple[int, int]] = list(self.damaged_positions)
-    #     while len(loops) > 2 and work:
-    #         row, col = work.pop()
-    #         p = self[(row, col)]
-    #         if p.trace != Trace.DAMAGED:
-    #             continue
-    #         possible_traces = p.possible_traces
-    #         invalid_traces: set[Trace] = set()
-    #         for t in possible_traces:
-    #             for n1, n2 in combinations(t.connected_neighbors, 2):
-    #                 pn1 = self[(row + n1.row_delta, col + n1.col_delta)]
-    #                 pn2 = self[(row + n2.row_delta, col + n2.col_delta)]
-    #                 if pn1 in loops and pn2 in loops and loops.find(pn1) == loops.find(pn2):
-    #                     # the two endpoints are in the same loop, so we can't add p!
-    #                     invalid_traces.add(t)
-    #         possible_traces = possible_traces - invalid_traces
-    #         if len(possible_traces) == 1:
-    #             trace = next(iter(possible_traces))
-    #             self.set(row, col, trace)
-    #             for n in p.definite_neighbors.values():
-    #                 loops.union(p, n)
-    #             self.deduce()
-    #             work = list(self.damaged_positions)
 
     def deduce(self):
         possible_deductions: set[tuple[int, int]] = set(self.damaged_positions)
@@ -448,6 +348,149 @@ class Mainboard:
         for row in range(self.rows):
             rows.append("".join([self[(row, col)].trace.symbol for col in range(self.cols)]))
         return "\n".join(rows)
+
+
+type Cell = tuple[int, int]
+type Edge = tuple[Cell, Cell]
+
+
+def _edge(a: Cell, b: Cell) -> Edge:
+    return (a, b) if a < b else (b, a)
+
+
+def _direction(cell: Cell, other: Cell) -> Neighbor:
+    return Neighbor((other[0] - cell[0], other[1] - cell[1]))
+
+
+class LoopSolver:
+    """Deduces the single closed loop that passes through every unobstructed tile of a mainboard.
+
+    Each pair of orthogonally adjacent unobstructed tiles shares an edge. An edge is on if the loop
+    passes through it, off if the loop does not, and unknown while it is absent from ``state``.
+
+    Invariants:
+    * Every tile has exactly two edges on.
+    * A path may close into a loop only if that loop covers every unobstructed tile.
+
+    ``other_end`` and ``path_size`` describe the path that a tile ends, so they are only valid for
+    tiles with fewer than two edges on.
+    """
+
+    def __init__(self, mb: Mainboard) -> None:
+        self.mb: Mainboard = mb
+        cells = [
+            (row, col)
+            for row in range(mb.rows)
+            for col in range(mb.cols)
+            if mb[(row, col)].trace != Trace.OBSTRUCTION
+        ]
+        self.incident: dict[Cell, list[Edge]] = {cell: [] for cell in cells}
+        for row, col in cells:
+            for neighbor in (Neighbor.EAST, Neighbor.SOUTH):
+                other = (row + neighbor.row_delta, col + neighbor.col_delta)
+                if other in self.incident:
+                    edge = _edge((row, col), other)
+                    self.incident[(row, col)].append(edge)
+                    self.incident[other].append(edge)
+        self.state: dict[Edge, bool] = {}
+        self.other_end: dict[Cell, Cell] = {cell: cell for cell in cells}
+        self.path_size: dict[Cell, int] = dict.fromkeys(cells, 1)
+        self.pending_edges: list[tuple[Edge, bool]] = []
+        self.pending_cells: list[Cell] = []
+
+    def solve(self) -> None:
+        """Replaces every damaged trace on the mainboard with the trace the loop requires."""
+        self._seed()
+        while self.pending_edges or self.pending_cells:
+            if self.pending_edges:
+                self._assign(*self.pending_edges.pop())
+            else:
+                self._check_cell(self.pending_cells.pop())
+        undecided = [
+            cell
+            for cell, edges in self.incident.items()
+            if any(edge not in self.state for edge in edges)
+        ]
+        if undecided:
+            raise ValueError(
+                f"Deduction left {len(undecided)} damaged traces undecided, including the one at "
+                f"{undecided[0]}; this mainboard needs a backtracking search"
+            )
+        self._apply()
+
+    def _seed(self) -> None:
+        for (row, col), position in self.mb.positions.items():
+            if position.trace == Trace.OBSTRUCTION:
+                continue
+            on: set[Edge] = set()
+            for neighbor in position.trace.connected_neighbors:
+                other = (row + neighbor.row_delta, col + neighbor.col_delta)
+                if other not in self.incident:
+                    raise ValueError(
+                        f"Trace {position} connects to an obstruction or to the edge of the board"
+                    )
+                on.add(_edge((row, col), other))
+            self.pending_edges.extend((edge, edge in on) for edge in self.incident[(row, col)])
+        self.pending_cells.extend(self.incident)
+
+    def _degree(self, cell: Cell) -> tuple[int, list[Edge]]:
+        on = 0
+        unknown: list[Edge] = []
+        for edge in self.incident[cell]:
+            known = self.state.get(edge)
+            if known is None:
+                unknown.append(edge)
+            elif known:
+                on += 1
+        return on, unknown
+
+    def _check_cell(self, cell: Cell) -> None:
+        on, unknown = self._degree(cell)
+        if on > 2 or on + len(unknown) < 2:
+            raise ValueError(
+                f"No trace fits at {cell}: it has {on} connections and {len(unknown)} undecided "
+                "edges"
+            )
+        if unknown and (on == 2 or on + len(unknown) == 2):
+            self.pending_edges.extend((edge, on < 2) for edge in unknown)
+
+    def _assign(self, edge: Edge, on: bool) -> None:
+        known = self.state.get(edge)
+        if known is not None:
+            if known != on:
+                raise ValueError(
+                    f"The edge between {edge[0]} and {edge[1]} must be both on and off"
+                )
+            return
+        if on:
+            self._join(*edge)
+        self.state[edge] = on
+        self.pending_cells.extend(edge)
+
+    def _join(self, a: Cell, b: Cell) -> None:
+        for cell in (a, b):
+            if self._degree(cell)[0] >= 2:
+                raise ValueError(f"The trace at {cell} would connect in more than two directions")
+        end_a, end_b = self.other_end[a], self.other_end[b]
+        if end_a == b:
+            if self.path_size[a] < len(self.incident):
+                raise ValueError(f"Connecting {a} to {b} closes a loop that misses some traces")
+            return
+        size = self.path_size[a] + self.path_size[b]
+        self.other_end[end_a], self.other_end[end_b] = end_b, end_a
+        self.path_size[end_a] = self.path_size[end_b] = size
+        closing = _edge(end_a, end_b)
+        if size < len(self.incident) and closing != _edge(a, b) and closing in self.incident[end_a]:
+            self.pending_edges.append((closing, False))
+
+    def _apply(self) -> None:
+        for row, col in list(self.mb.damaged_positions):
+            directions = [
+                _direction((row, col), a if b == (row, col) else b)
+                for a, b in self.incident[(row, col)]
+                if self.state[(a, b)]
+            ]
+            self.mb.set(row, col, Trace.from_neighbors(*directions))
 
 
 @example(
@@ -560,5 +603,5 @@ LJLJL----J
 @challenge.next_part()
 def repaired(lines: list[str]) -> int:
     mb = Mainboard.parse(lines)
-    mb = search(mb)
+    LoopSolver(mb).solve()
     return mb.print_time
