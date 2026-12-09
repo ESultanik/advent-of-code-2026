@@ -109,7 +109,7 @@ Deduce the shapes of as many damaged traces as you can on the soft serve machine
 
 from collections.abc import Iterable
 from enum import Enum
-from typing import Self
+from typing import Self, override
 
 from aoc2026 import challenge, example
 
@@ -152,6 +152,7 @@ class Trace(Enum):
         self.print_time = print_time
         self.connected_neighbors: frozenset[Neighbor] = frozenset(connected_neighbors)
 
+    @override
     def __str__(self):
         return self.symbol
 
@@ -226,11 +227,13 @@ class Position:
     def print_time(self) -> int:
         if self.trace == Trace.DAMAGED or self.trace == Trace.OBSTRUCTION:
             return 0
-        return self.trace.print_time * (1 + self.row * 1000 + self.col)
+        return self.trace.print_time * (1 + self.row + self.col * 1000)
 
+    @override
     def __str__(self):
         return f"{self.trace!s}@({self.row},{self.col})"
 
+    @override
     def __repr__(self):
         return f"<{self!s}>"
 
@@ -245,7 +248,7 @@ class Mainboard:
         }
 
     @property
-    def print_time(self):
+    def print_time(self) -> int:
         return sum(p.print_time for p in self.positions.values())
 
     def set(self, row: int, col: int, trace: Trace) -> Position:
@@ -266,7 +269,7 @@ class Mainboard:
             self.positions[(row, col)] = new_pos
         return new_pos
 
-    def deduce(self):
+    def deduce(self):  # noqa: C901
         possible_deductions: set[tuple[int, int]] = set(self.damaged_positions)
         while possible_deductions:
             next_set: set[tuple[int, int]] = set()
@@ -318,6 +321,7 @@ class Mainboard:
                     mb.set(row, col, trace)
         return mb
 
+    @override
     def __str__(self) -> str:
         rows: list[str] = []
         for row in range(self.rows):
@@ -363,5 +367,4 @@ L...#...-.
 def microseconds(lines: list[str]) -> int:
     mb = Mainboard.parse(lines)
     mb.deduce()
-    print(str(mb))
     return mb.print_time
