@@ -93,6 +93,9 @@ class Predicate[T: Hashable = Atom](ABC, Hashable, Qualifiable, Sequence[T]):
     def name(self) -> Hashable:
         return self.__class__.__name__
 
+    def copy(self) -> Self:
+        return self.__class__(*self.literals)
+
     def apply(self, assignment: Assignment[T]) -> Self:
         new_literals: list[T] = []
         for literal in self.literals:
@@ -100,7 +103,9 @@ class Predicate[T: Hashable = Atom](ABC, Hashable, Qualifiable, Sequence[T]):
                 new_literals.append(assignment[literal])
             else:
                 new_literals.append(literal)
-        return self.__class__(*new_literals)
+        ret = self.copy()
+        ret.literals = tuple(new_literals)
+        return ret
 
     def make_compatible_with(self, fact: Predicate[T], /) -> Assignment[T] | None:
         if fact.name != self.name or len(self.literals) != len(fact.literals):
@@ -139,6 +144,9 @@ class NamedPredicate[T: Hashable = Atom, N: Hashable = str](Predicate[T]):
     def __init__(self, name: N, *literals: T | Variable) -> None:
         super().__init__(*literals)
         self._name: N = name
+
+    def copy(self) -> Self:
+        return self.__class__(self.name, *self.literals)
 
     @property
     def name(self) -> N:
@@ -273,6 +281,7 @@ class KB[T: Hashable = Atom](Sequence[Predicate[T]]):
             self.facts.setdefault(clause.name, OrderedSet()).add(clause)
 
     def query(self, predicate: Predicate[T]) -> Iterator[Assignment[T]]:
+        print(f"Query: {predicate!s}")
         yielded: set[Assignment[T]] = set()
         if predicate.name in self.facts:
             for fact in self.facts[predicate.name]:
@@ -300,6 +309,8 @@ class KB[T: Hashable = Atom](Sequence[Predicate[T]]):
                             next_asmt |= asmt
                         except StopIteration:
                             assignments.pop()
+                            if len(assignments) == 1:
+                                assignments.pop()
                             break
                         except UnionError:
                             continue
@@ -309,18 +320,15 @@ class KB[T: Hashable = Atom](Sequence[Predicate[T]]):
                         new_kb.add(b.apply(next_asmt))
                         assignments.append((q, next_asmt, new_kb))
                     else:
-                        try:
-                            next_asmt = next(query_iter)  # type: ignore
-                            next_asmt |= asmt
-                        except StopIteration:
-                            assignments.pop()
-                            break
-                        except UnionError:
-                            continue
-                        if next_asmt not in yielded:
-                            yield next_asmt
-                            yielded.add(next_asmt)
-                        assignments[-1] = (query_iter, next_asmt, kb)
+                        while True:
+                            try:
+                                next_asmt = next(query_iter)  # type: ignore
+                            except StopIteration:
+                                assignments.pop()
+                                break
+                            if next_asmt not in yielded:
+                                yield next_asmt
+                                yielded.add(next_asmt)
 
     def __str__(self) -> str:
         lines: list[str] = [str(f) for facts in self.facts.values() for f in facts] + [
