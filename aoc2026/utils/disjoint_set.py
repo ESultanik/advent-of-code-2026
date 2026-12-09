@@ -1,6 +1,6 @@
 from collections.abc import Collection, Hashable, Iterator
 from collections.abc import Set as AbstractSet
-from typing import cast, override
+from typing import Self, cast, override
 
 
 class Subset[T: Hashable](AbstractSet[T]):
@@ -68,6 +68,12 @@ class DisjointSet[T: Hashable](Collection[Subset[T]]):
     def __init__(self) -> None:
         self.parents: dict[T, T] = {}
         self.ranks: dict[T, int] = {}
+
+    def copy(self) -> Self:
+        ret = self.__class__()
+        ret.parents = self.parents.copy()
+        ret.ranks = self.ranks.copy()
+        return ret
 
     @override
     def __len__(self) -> int:

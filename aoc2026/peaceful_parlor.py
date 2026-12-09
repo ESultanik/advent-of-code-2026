@@ -107,11 +107,13 @@ LJLJL----J
 Deduce the shapes of as many damaged traces as you can on the soft serve machine's mainboard. How many microseconds would it take to print a partially-repaired mainboard with as many traces as you can deduce?
 """
 
-from collections.abc import Iterable
+import heapq
+from collections.abc import Iterable, Iterator
 from enum import Enum
 from typing import Self, override
 
 from aoc2026 import challenge, example
+from aoc2026.utils.disjoint_set import DisjointSet
 
 
 class Neighbor(Enum):
@@ -176,6 +178,14 @@ class Position:
         self.mb = mb
         self.trace = trace
 
+    @override
+    def __hash__(self) -> int:
+        return hash((self.row, self.col))
+
+    @override
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Position) and (self.row, self.col) == (other.row, other.col)
+
     def is_connected_to(self, other: Position) -> bool:
         for neighbor in self.trace.connected_neighbors:
             if (
@@ -224,6 +234,22 @@ class Position:
         return n
 
     @property
+    def connected_neighbors(self) -> dict[Neighbor, Position]:
+        return {
+            n: p
+            for n, p in self.unobstructed_neighbors.items()
+            if self.is_connected_to(p) or p.is_connected_to(self)
+        }
+
+    @property
+    def definite_neighbors(self) -> dict[Neighbor, Position]:
+        return {
+            n: p
+            for n, p in self.connected_neighbors.items()
+            if p.trace != Trace.DAMAGED and p.trace != Trace.OBSTRUCTION
+        }
+
+    @property
     def print_time(self) -> int:
         if self.trace == Trace.DAMAGED or self.trace == Trace.OBSTRUCTION:
             return 0
@@ -238,6 +264,64 @@ class Position:
         return f"<{self!s}>"
 
 
+class SearchNode:
+    __slots__ = "heuristic", "loops", "mb", "path_cost"
+
+    def __init__(self, mb: Mainboard, loops: DisjointSet[Position] | None = None):
+        self.mb = mb
+        if loops is None:
+            self.loops = DisjointSet[Position]()
+            for p in mb.positions.values():
+                if p.trace != Trace.OBSTRUCTION and p.trace != Trace.DAMAGED:
+                    self.loops.add(p)
+                for n in p.definite_neighbors.values():
+                    self.loops.union(p, n)
+        else:
+            self.loops = loops
+        self.path_cost = self.mb.rows * self.mb.cols - len(self.mb.damaged_positions)
+        self.heuristic = len(self.loops) - 1
+
+    @property
+    def f_cost(self) -> int:
+        return self.path_cost + self.heuristic
+
+    def __lt__(self, other: SearchNode) -> bool:
+        return self.f_cost < other.f_cost
+
+    def successors(self) -> Iterator[Self]:
+        if not self.mb.damaged_positions:
+            return
+        positions = set(self.mb.damaged_positions)
+        yielded = False
+        while not yielded:
+            pos = min(positions)
+            positions.remove(pos)
+            for trace in self.mb[pos].possible_traces:
+                copy = self.mb.copy()
+                copy.set(pos[0], pos[1], trace)
+                copy.deduce()
+                new_loops = self.loops.copy()
+                copy_p = copy[pos]
+                for n in copy_p.definite_neighbors.values():
+                    new_loops.union(copy_p, n)
+                yield self.__class__(copy)
+                yielded = True
+
+
+def search(mb: Mainboard) -> Mainboard:
+    queue: list[SearchNode] = [SearchNode(mb)]
+
+    while queue:
+        node = heapq.heappop(queue)
+        print(f"path_cost: {node.path_cost}\theuristic: {node.heuristic}")
+        if node.heuristic == 0:
+            return node.mb
+        for successor in node.successors():
+            heapq.heappush(queue, successor)
+
+    raise RuntimeError
+
+
 class Mainboard:
     def __init__(self, rows: int, cols: int):
         self.rows = rows
@@ -246,6 +330,12 @@ class Mainboard:
         self.damaged_positions: set[tuple[int, int]] = {
             (row, col) for row in range(rows) for col in range(cols)
         }
+
+    def copy(self) -> Self:
+        cp = self.__class__(rows=self.rows, cols=self.cols)
+        for (row, col), p in self.positions.items():
+            cp.set(row, col, p.trace)
+        return cp
 
     @property
     def print_time(self) -> int:
@@ -269,7 +359,41 @@ class Mainboard:
             self.positions[(row, col)] = new_pos
         return new_pos
 
-    def deduce(self):  # noqa: C901
+    # def repair(self):
+    #     self.deduce()
+    #     loops = DisjointSet[Position]()
+    #     for p in self.positions.values():
+    #         if p.trace == Trace.OBSTRUCTION or p.trace == Trace.DAMAGED:
+    #             continue
+    #         loops.add(p)
+    #         for _, neighbor in p.unobstructed_neighbors.items():
+    #             if p.is_connected_to(neighbor):
+    #                 loops.union(p, neighbor)
+    #     work: list[tuple[int, int]] = list(self.damaged_positions)
+    #     while len(loops) > 2 and work:
+    #         row, col = work.pop()
+    #         p = self[(row, col)]
+    #         if p.trace != Trace.DAMAGED:
+    #             continue
+    #         possible_traces = p.possible_traces
+    #         invalid_traces: set[Trace] = set()
+    #         for t in possible_traces:
+    #             for n1, n2 in combinations(t.connected_neighbors, 2):
+    #                 pn1 = self[(row + n1.row_delta, col + n1.col_delta)]
+    #                 pn2 = self[(row + n2.row_delta, col + n2.col_delta)]
+    #                 if pn1 in loops and pn2 in loops and loops.find(pn1) == loops.find(pn2):
+    #                     # the two endpoints are in the same loop, so we can't add p!
+    #                     invalid_traces.add(t)
+    #         possible_traces = possible_traces - invalid_traces
+    #         if len(possible_traces) == 1:
+    #             trace = next(iter(possible_traces))
+    #             self.set(row, col, trace)
+    #             for n in p.definite_neighbors.values():
+    #                 loops.union(p, n)
+    #             self.deduce()
+    #             work = list(self.damaged_positions)
+
+    def deduce(self):
         possible_deductions: set[tuple[int, int]] = set(self.damaged_positions)
         while possible_deductions:
             next_set: set[tuple[int, int]] = set()
@@ -277,9 +401,6 @@ class Mainboard:
                 p = self[pos]
                 if p.trace != Trace.DAMAGED:
                     continue
-                for trace in Trace:
-                    if trace == Trace.DAMAGED or trace == Trace.OBSTRUCTION:
-                        continue
                 possible_traces = p.possible_traces
                 if len(possible_traces) == 1:
                     new_value = next(iter(possible_traces))
@@ -367,4 +488,77 @@ L...#...-.
 def microseconds(lines: list[str]) -> int:
     mb = Mainboard.parse(lines)
     mb.deduce()
+    return mb.print_time
+
+
+"""
+--- Part Two ---
+It still isn't clear where the remaining damaged traces need to go, so you analyze the components on the other side of the mainboard. After some careful scrutiny (and accidentally poking yourself at least once with a particularly sharp bit of wire), you determine that the machine will only function if every trace on the board forms a single connected circuit.
+
+You'll need to deduce the shape of every damaged trace on the board so that all of the traces form a single giant closed loop. Consider again where the first example from above left off:
+
+F-7#F7
+L.....
+F..JF.
+L..7..
+F.....
+L-J#LJ
+You can repair the rest of the damaged traces to make a single closed loop like this:
+
+F-7#F7
+L7|FJ|
+FJLJFJ
+L7F7L7
+FJ|L7|
+L-J#LJ
+Printing the above mainboard would take 662985 microseconds.
+
+The larger example mainboard from above can be repaired like this:
+
+F7F-7F7F-7
+|||FJ||L7|
+||||FJL-J|
+|LJLJF---J
+L--7#L---7
+F--JF-7F7|
+|F7#L7||||
+|||F7|LJLJ
+|||||L---7
+LJLJL----J
+This larger mainboard would take 2663193 microseconds to print.
+
+Figure out how to fully repair every damaged trace in the soft serve machine's mainboard. How many microseconds would it take to print?
+"""
+
+
+@example(
+    """\
+F-7#F7
+L.....
+F..JF.
+L..7..
+F.....
+L-J#LJ
+""",
+    result=662985,
+)
+@example(
+    """\
+F7F-7F7F-7
+|||FJ||L7|
+||||FJL-J|
+|LJLJF---J
+L--7#L---7
+F--JF-7F7|
+|F7#L7||||
+|||F7|LJLJ
+|||||L---7
+LJLJL----J
+""",
+    result=2663193,
+)
+@challenge.next_part()
+def repaired(lines: list[str]) -> int:
+    mb = Mainboard.parse(lines)
+    mb = search(mb)
     return mb.print_time
