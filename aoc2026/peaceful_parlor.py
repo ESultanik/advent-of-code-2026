@@ -222,6 +222,12 @@ class Position:
                 n[neighbor] = p
         return n
 
+    @property
+    def print_time(self) -> int:
+        if self.trace == Trace.DAMAGED or self.trace == Trace.OBSTRUCTION:
+            return 0
+        return self.trace.print_time * (1 + self.row * 1000 + self.col)
+
     def __str__(self):
         return f"{self.trace!s}@({self.row},{self.col})"
 
@@ -237,6 +243,10 @@ class Mainboard:
         self.damaged_positions: set[tuple[int, int]] = {
             (row, col) for row in range(rows) for col in range(cols)
         }
+
+    @property
+    def print_time(self):
+        return sum(p.print_time for p in self.positions.values())
 
     def set(self, row: int, col: int, trace: Trace) -> Position:
         if trace == Trace.DAMAGED:
@@ -353,4 +363,5 @@ L...#...-.
 def microseconds(lines: list[str]) -> int:
     mb = Mainboard.parse(lines)
     mb.deduce()
-    return 0
+    print(str(mb))
+    return mb.print_time
