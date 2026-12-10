@@ -12,10 +12,13 @@ requires-python = ">=3.14"
 keywords = ["puzzles"]
 
 dependencies = [
-    "intervaltree~=3.1.0",
+    "intervaltree==3.2.1",
+    "numpy==2.5.5",
     "python-sat~=1.8.dev24",
-    "rich~=14.2.0",
-    "z3-solver~=4.15.4.0"
+    "rich==15.0.0",
+    "scipy==1.18.1",
+    "scipy-stubs~=1.18.1",
+    "z3-solver==5.4.1.0",
 ]
 
 [project.urls]
