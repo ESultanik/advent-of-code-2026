@@ -58,12 +58,95 @@ Due to issues with signal interference, the Elves need to know what you get if y
 For each region, determine the minimum number of instructions required to move every robot in that region into its own shelter. What do you get if you multiply these values together?
 """
 
+import heapq
 from collections import deque
 from collections.abc import Iterable, Iterator
-from typing import override
+from enum import Enum
+from typing import Self, override
 
 from aoc2026 import challenge, example
 from aoc2026.utils.assignment import CostMatrix
+
+
+class Broadcast(Enum):
+    UP = "U", -1, 0
+    DOWN = "D", 1, 0
+    LEFT = "L", 0, -1
+    RIGHT = "R", 0, 1
+
+    def __init__(self, symbol: str, row_delta: int, col_delta: int):
+        self.symbol = symbol
+        self.row_delta = row_delta
+        self.col_delta = col_delta
+
+    @override
+    def __str__(self) -> str:
+        return self.symbol
+
+
+class _SearchNode:
+    __slots__ = "broadcast", "heuristic", "path_cost", "prev", "puzzle", "robots"
+
+    def __init__(
+        self,
+        puzzle: Map,
+        robots: tuple[tuple[int, int], ...],
+        broadcast: Broadcast | None = None,
+        prev: Self | None = None,
+    ):
+        self.puzzle = puzzle
+        self.robots: tuple[tuple[int, int], ...] = robots
+        self.broadcast: Broadcast | None = broadcast
+        self.prev: Self | None = prev
+        if prev is None:
+            self.path_cost = 0
+        else:
+            self.path_cost = prev.path_cost + 1
+        self.heuristic = sum(
+            len(self.puzzle.shortest_path_to_shelters(*r)) - 1 for r in self.robots
+        )
+
+    def sequence(self) -> tuple[Broadcast, ...]:
+        sn: Self | None = self
+        result: list[Broadcast] = []
+        while sn is not None:
+            if sn.broadcast is not None:
+                result.append(sn.broadcast)
+            sn = sn.prev
+        return tuple(reversed(result))
+
+    @property
+    def f_cost(self) -> int:
+        return self.path_cost + self.heuristic
+
+    @property
+    def is_goal(self) -> bool:
+        return frozenset(self.robots) == frozenset(self.puzzle.shelters)
+
+    def apply(self, broadcast: Broadcast) -> Self | None:
+        new_robot_positions: list[tuple[int, int]] = []
+        for row, col in self.robots:
+            new_row, new_col = row + broadcast.row_delta, col + broadcast.col_delta
+            if (new_row, new_col) in new_robot_positions or self.puzzle.is_crystal(
+                new_row, new_col
+            ):
+                new_robot_positions.append((row, col))
+            else:
+                new_robot_positions.append((new_row, new_col))
+        ret = tuple(new_robot_positions)
+        if ret == self.robots:
+            # nothing changed!
+            return None
+        return self.__class__(self.puzzle, ret, broadcast, self)
+
+    def successors(self) -> Iterator[Self]:
+        for b in Broadcast:
+            sn = self.apply(b)
+            if sn is not None:
+                yield sn
+
+    def __lt__(self, other: Self) -> bool:
+        return self.f_cost < other.f_cost
 
 
 class Map:
@@ -74,6 +157,15 @@ class Map:
         )
         self.shelters: tuple[tuple[int, int], ...] = tuple(
             (i, j) for i, row in enumerate(self._map) for j, c in enumerate(row) if c == "S"
+        )
+
+    def is_crystal(self, row: int, col: int) -> bool:
+        return (
+            row < 0
+            or row >= len(self._map)
+            or col < 0
+            or col >= len(self._map[0])
+            or self._map[row][col] == "#"
         )
 
     def shortest_path_to_shelters(
@@ -102,6 +194,20 @@ class Map:
                     continue
                 queue.append(path + ((next_row, next_col),))
         return tuple(result)
+
+    def broadcast_sequence(self) -> tuple[Broadcast, ...]:
+        queue: list[_SearchNode] = [_SearchNode(self, self.robots)]
+        history: set[tuple[tuple[int, int], ...]] = {queue[0].robots}
+        while queue:
+            node = heapq.heappop(queue)
+            # print(f"{node.path_cost}, {node.heuristic}: {node.robots!r}")
+            if node.is_goal:
+                return node.sequence()
+            for s in node.successors():
+                if s.robots not in history:
+                    heapq.heappush(queue, s)
+                    history.add(s.robots)
+        raise ValueError("No solution!")
 
     @override
     def __str__(self):
@@ -204,4 +310,267 @@ def min_instructions(lines: list[str]) -> int:
         # print(str(costs))
         # print(costs.minimal_assignment())
         product *= sum(c[1] for c in costs.minimal_assignment().values() if c is not None)
+    return product
+
+
+"""
+--- Part Two ---
+Unfortunately, transmitting the instruction sequences you've proposed would generate too much interference and risk destabilizing the time crystals.
+
+There is an alternative that could reduce the amount of transmitted data, but it's experimental and harder to use: broadcast mode.
+
+In broadcast mode, you can no longer send instructions to a single robot. Instead, you can only send an instruction to all robots in a group. So, if you send a group an instruction to move right, every robot in the group will move right if it is able to do so (and will otherwise do nothing).
+
+For each group, you need to find the minimum number of instructions required so that every robot is in a shelter at the same time. Robots don't all need to enter the shelter at the same time; robots can wait in shelters while other robots in the group finish their journey. However, robots still follow instructions while in a shelter; if a robot is in a shelter but receives an instruction it can follow, it will leave the shelter, and will need to be instructed to return to it.
+
+Using broadcast mode, the group of robots in the first region of the above example can be moved into shelters after only 21 instructions. One way to achieve this is via RRRRDLLLLDDDDRRUURRDD:
+
+Initial state:
+###################
+#@#...#@....#@....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 1 (right):
+###################
+#@#...#.@...#.@...#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 2 (right):
+###################
+#@#...#..@..#..@..#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 3 (right):
+###################
+#@#...#...@.#...@.#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 4 (right):
+###################
+#@#...#....@#....@#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 5 (down):
+###################
+#.#...#.....#....@#
+#@#.#.#.###@#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 6 (left):
+###################
+#.#...#.....#...@.#
+#@#.#.#.###@#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 7 (left):
+###################
+#.#...#.....#..@..#
+#@#.#.#.###@#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 8 (left):
+###################
+#.#...#.....#.@...#
+#@#.#.#.###@#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 9 (left):
+###################
+#.#...#.....#@....#
+#@#.#.#.###@#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 10 (down):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#@#####
+#@..#.#.#.#@#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 11 (down):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#@#...#
+#@#####.#.#@#.#.#.#
+#....S#...#S#...#S#
+###################
+
+After instruction 12 (down):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#@#.#.#
+#@...S#...#@#...#S#
+###################
+
+After instruction 13 (down):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#@...S#...#@#@..#S#
+###################
+
+After instruction 14 (right):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#.@..S#...#@#.@.#S#
+###################
+
+After instruction 15 (right):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#..@.S#...#@#..@#S#
+###################
+
+After instruction 16 (up):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#@#.#@#.#
+#..@.S#...#S#...#S#
+###################
+
+After instruction 17 (up):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#@#.#@..#
+#.#####.#.#.#.#.#.#
+#..@.S#...#S#...#S#
+###################
+
+After instruction 18 (right):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#@#.#.@.#
+#.#####.#.#.#.#.#.#
+#...@S#...#S#...#S#
+###################
+
+After instruction 19 (right):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#@#.#..@#
+#.#####.#.#.#.#.#.#
+#....@#...#S#...#S#
+###################
+
+After instruction 20 (down):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#@#.#.#@#
+#....@#...#S#...#S#
+###################
+
+After instruction 21 (down):
+###################
+#.#...#.....#.....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....@#...#@#...#@#
+###################
+In the second region of the example, the fewest instructions required to place all four robots in shelters is 16; one way to do this is by broadcasting the instruction sequence DDRRRRDDLLDRDRRR.
+
+In the third region of the example, the fewest instructions required to place all three robots in shelters is 34; one way to do this is by broadcasting the instruction sequence RRRLDLLDDDDRRDDRRRRUULLLUURRRRDDDD.
+
+Using broadcast mode, for each region, determine the minimum number of instructions required to move every robot in that region into its own shelter. What do you get if you multiply these values together?
+"""
+
+
+@example(
+    """\
+###################
+#@#...#@....#@....#
+#.#.#.#.###.#.#####
+#...#.#.#.#.#.#...#
+#.#####.#.#.#.#.#.#
+#....S#...#S#...#S#
+###################
+""",
+    result=21,
+)
+@example(
+    """\
+#########################
+#@..#.#@....#@..#.#@....#
+#.###.#.#####.#.#.#####.#
+#.....#.#...#.#.#.#.#...#
+#####.#.#.###.###.#.#.###
+#....S#....S#....S#....S#
+#########################
+""",
+    result=16,
+)
+@example(
+    """\
+#########################
+#@..#...#@....#.#@......#
+#.#.#.#.#.#####.#.#.#####
+#.#...#.#.#.....#.#.....#
+#.#######.#.###.#.#####.#
+#...#...#.#...#.#.#...#.#
+#.#.#.###.###.#.#.###.#.#
+#.#....S#.....#S#...#..S#
+#########################
+""",
+    result=34,
+)
+@challenge.next_part()
+def broadcast_mode(lines: list[str]) -> int:
+    product: int = 1
+    for puzzle in parse_maps(lines):
+        product *= len(puzzle.broadcast_sequence())
     return product
