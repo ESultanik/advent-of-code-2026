@@ -85,7 +85,16 @@ class Broadcast(Enum):
 
 
 class _SearchNode:
-    __slots__ = "_heuristic", "broadcast", "path_cost", "prev", "puzzle", "robots"
+    __slots__ = (
+        "_priority",
+        "broadcast",
+        "f_cost",
+        "heuristic",
+        "path_cost",
+        "prev",
+        "puzzle",
+        "robots",
+    )
 
     def __init__(
         self,
@@ -102,7 +111,13 @@ class _SearchNode:
             self.path_cost = 0
         else:
             self.path_cost = prev.path_cost + 1
-        self._heuristic: int | None = None
+        # One broadcast moves each robot at most one step, so no sequence is shorter than the
+        # longest walk in the best assignment of robots to shelters.
+        assignment = puzzle.shelter_costs(robots).bottleneck_assignment()
+        self.heuristic: int = max(cost for _, cost in assignment.values())
+        self.f_cost: int = self.path_cost + self.heuristic
+        # Among nodes with equal f-costs, expanding the deepest first reaches a goal sooner.
+        self._priority: tuple[int, int] = (self.f_cost, -self.path_cost)
 
     def sequence(self) -> tuple[Broadcast, ...]:
         sn: Self | None = self
@@ -114,54 +129,11 @@ class _SearchNode:
         return tuple(reversed(result))
 
     @property
-    def heuristic(self) -> int:
-        """The fewest broadcasts that could still move every robot onto its own shelter.
-
-        One broadcast moves each robot at most one step, so no sequence is shorter than the
-        longest walk in the best assignment of robots to shelters.
-        """
-        if self._heuristic is None:
-            costs = CostMatrix[int, tuple[int, int], int](
-                (i, shelter, distances[robot])
-                for i, robot in enumerate(self.robots)
-                for shelter, distances in self.puzzle.shelter_distances.items()
-                if robot in distances
-            )
-            self._heuristic = max(cost for _, cost in costs.bottleneck_assignment().values())
-        return self._heuristic
-
-    @property
-    def f_cost(self) -> int:
-        return self.path_cost + self.heuristic
-
-    @property
     def is_goal(self) -> bool:
         return frozenset(self.robots) == frozenset(self.puzzle.shelters)
 
-    def apply(self, broadcast: Broadcast) -> Self | None:
-        new_robot_positions: list[tuple[int, int]] = []
-        for row, col in self.robots:
-            new_row, new_col = row + broadcast.row_delta, col + broadcast.col_delta
-            if (new_row, new_col) in new_robot_positions or self.puzzle.is_crystal(
-                new_row, new_col
-            ):
-                new_robot_positions.append((row, col))
-            else:
-                new_robot_positions.append((new_row, new_col))
-        ret = tuple(new_robot_positions)
-        if ret == self.robots:
-            # nothing changed!
-            return None
-        return self.__class__(self.puzzle, ret, broadcast, self)
-
-    def successors(self) -> Iterator[Self]:
-        for b in Broadcast:
-            sn = self.apply(b)
-            if sn is not None:
-                yield sn
-
     def __lt__(self, other: Self) -> bool:
-        return (self.f_cost, -self.path_cost) < (other.f_cost, -other.path_cost)
+        return self._priority < other._priority
 
 
 class Map:
@@ -198,32 +170,42 @@ class Map:
             or self._map[row][col] == "#"
         )
 
-    def shortest_path_to_shelters(
-        self, from_row: int, from_col: int
-    ) -> tuple[tuple[tuple[int, int], ...] | None, ...]:
-        # BFS
-        result: list[tuple[tuple[int, int], ...] | None] = [None] * len(self.shelters)
-        queue: deque[tuple[tuple[int, int], ...]] = deque()
-        queue.append(((from_row, from_col),))
-        while queue and sum(1 for r in result if r is not None) < len(self.shelters):
-            path = queue.popleft()
-            row, col = path[-1]
-            if self._map[row][col] == "S":
-                shelter_index = self.shelters.index((row, col))
-                result[shelter_index] = path
-                if len(result) == len(self.shelters):
-                    return tuple(result)
-                continue
-            for row_delta, col_delta in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                next_row, next_col = row + row_delta, col + col_delta
-                if (next_row, next_col) in path:
-                    # don't backtrack or walk in loops
-                    continue
-                elif self._map[next_row][next_col] == "#":
-                    # can't walk through crystals
-                    continue
-                queue.append(path + ((next_row, next_col),))
-        return tuple(result)
+    def shelter_costs(
+        self, robots: tuple[tuple[int, int], ...]
+    ) -> CostMatrix[int, tuple[int, int], int]:
+        """The walking distance from each robot, by index, to each shelter it can reach."""
+        return CostMatrix(
+            (i, shelter, distances[robot])
+            for i, robot in enumerate(robots)
+            for shelter, distances in self.shelter_distances.items()
+            if robot in distances
+        )
+
+    def move(
+        self, robots: tuple[tuple[int, int], ...], broadcast: Broadcast
+    ) -> tuple[tuple[int, int], ...]:
+        """Moves every robot that can one step in the broadcast's direction.
+
+        A robot stays put if the next tile is a crystal or holds a robot that stays put. Robots
+        move front to back, so each one knows whether the robot ahead of it moved out of the way.
+
+        Returns:
+            The new robot positions, in the same order as `robots`.
+        """
+
+        def progress(i: int) -> int:
+            row, col = robots[i]
+            return row * broadcast.row_delta + col * broadcast.col_delta
+
+        moved = list(robots)
+        occupied: set[tuple[int, int]] = set()
+        for i in sorted(range(len(robots)), key=progress, reverse=True):
+            row, col = robots[i]
+            ahead = (row + broadcast.row_delta, col + broadcast.col_delta)
+            if ahead not in occupied and not self.is_crystal(*ahead):
+                moved[i] = ahead
+            occupied.add(moved[i])
+        return tuple(moved)
 
     def broadcast_sequence(self) -> tuple[Broadcast, ...]:
         queue: list[_SearchNode] = [_SearchNode(self, self.robots)]
@@ -235,10 +217,13 @@ class Map:
                 continue
             if node.is_goal:
                 return node.sequence()
-            for s in node.successors():
-                if s.path_cost < best_cost.get(s.robots, s.path_cost + 1):
-                    best_cost[s.robots] = s.path_cost
-                    heapq.heappush(queue, s)
+            path_cost = node.path_cost + 1
+            for broadcast in Broadcast:
+                robots = self.move(node.robots, broadcast)
+                # A broadcast that moves no robot leads back to `node`, which already costs less.
+                if path_cost < best_cost.get(robots, path_cost + 1):
+                    best_cost[robots] = path_cost
+                    heapq.heappush(queue, _SearchNode(self, robots, broadcast, node))
         raise ValueError("No solution!")
 
     @override
@@ -326,21 +311,19 @@ def parse_maps(lines: list[str]) -> Iterator[Map]:
 """,
     result=48384,
 )
+@example(
+    """\
+########
+#@S@..S#
+########
+""",
+    result=4,
+)
 @challenge(day=10)
 def min_instructions(lines: list[str]) -> int:
     product: int = 1
     for puzzle in parse_maps(lines):
-        # print(str(puzzle))
-        costs = CostMatrix[int, int, int](
-            (
-                (i, j, len(sp) - 1)
-                for i, r in enumerate(puzzle.robots)
-                for j, sp in enumerate(puzzle.shortest_path_to_shelters(*r))
-                if sp is not None
-            )
-        )
-        # print(str(costs))
-        # print(costs.minimal_assignment())
+        costs = puzzle.shelter_costs(puzzle.robots)
         product *= sum(c[1] for c in costs.minimal_assignment().values() if c is not None)
     return product
 
@@ -599,6 +582,15 @@ Using broadcast mode, for each region, determine the minimum number of instructi
 #########################
 """,
     result=34,
+)
+@example(
+    """\
+#######
+#@@#@.#
+#SS##S#
+#######
+""",
+    result=2,
 )
 @challenge.next_part()
 def broadcast_mode(lines: list[str]) -> int:
