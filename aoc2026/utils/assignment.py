@@ -40,6 +40,37 @@ class CostMatrix[F: Hashable, T: Hashable, C: Integral | int = int]:
         )
 
     @override
+    def __str__(self) -> str:  # noqa: C901
+        table: list[list[str]] = [[""] * (len(self.cols) + 1) for _ in range(len(self.rows) + 1)]
+        for i, col_label in enumerate(self.cols):
+            table[0][i + 1] = f"{col_label}"
+        for i, (row_label, row) in enumerate(zip(self.rows, self.cost_matrix)):
+            table[i + 1][0] = f"{row_label}: "
+            for j, col in enumerate(row):
+                table[i + 1][j + 1] = str(col)
+        col_widths: list[int] = [
+            max(len(row[col]) for row in table) for col in range(len(table[0]))
+        ]
+        lines: list[str] = []
+        for i, row in enumerate(table):
+            line: list[str] = []
+            for j, cell in enumerate(row):
+                if len(cell) < col_widths[j]:
+                    total_padding = col_widths[j] - len(cell)
+                    if i == 0:
+                        # center the first row
+                        padding_before = total_padding // 2
+                        padding_after = total_padding - padding_before
+                        cell = f"{' ' * padding_before}{cell}{' ' * padding_after}"
+                    else:
+                        cell = f"{cell}{' ' * total_padding}"
+                line.append(cell)
+            lines.append("|".join(line))
+            if i == 0:
+                lines.append("-" * (sum(col_widths) + len(self.cols)))
+        return "\n".join(lines)
+
+    @override
     def __eq__(self, other: object, /) -> bool:
         return (
             isinstance(other, CostMatrix)
