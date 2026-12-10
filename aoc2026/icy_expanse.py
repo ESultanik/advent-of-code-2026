@@ -85,7 +85,7 @@ class Broadcast(Enum):
 
 
 class _SearchNode:
-    __slots__ = "broadcast", "heuristic", "path_cost", "prev", "puzzle", "robots"
+    __slots__ = "_heuristic", "broadcast", "path_cost", "prev", "puzzle", "robots"
 
     def __init__(
         self,
@@ -102,9 +102,7 @@ class _SearchNode:
             self.path_cost = 0
         else:
             self.path_cost = prev.path_cost + 1
-        self.heuristic = sum(
-            len(self.puzzle.shortest_path_to_shelters(*r)) - 1 for r in self.robots
-        )
+        self._heuristic: int | None = None
 
     def sequence(self) -> tuple[Broadcast, ...]:
         sn: Self | None = self
@@ -114,6 +112,23 @@ class _SearchNode:
                 result.append(sn.broadcast)
             sn = sn.prev
         return tuple(reversed(result))
+
+    @property
+    def heuristic(self) -> int:
+        """The fewest broadcasts that could still move every robot onto its own shelter.
+
+        One broadcast moves each robot at most one step, so no sequence is shorter than the
+        longest walk in the best assignment of robots to shelters.
+        """
+        if self._heuristic is None:
+            costs = CostMatrix[int, tuple[int, int], int](
+                (i, shelter, distances[robot])
+                for i, robot in enumerate(self.robots)
+                for shelter, distances in self.puzzle.shelter_distances.items()
+                if robot in distances
+            )
+            self._heuristic = max(cost for _, cost in costs.bottleneck_assignment().values())
+        return self._heuristic
 
     @property
     def f_cost(self) -> int:
@@ -146,7 +161,7 @@ class _SearchNode:
                 yield sn
 
     def __lt__(self, other: Self) -> bool:
-        return self.f_cost < other.f_cost
+        return (self.f_cost, -self.path_cost) < (other.f_cost, -other.path_cost)
 
 
 class Map:
@@ -158,6 +173,21 @@ class Map:
         self.shelters: tuple[tuple[int, int], ...] = tuple(
             (i, j) for i, row in enumerate(self._map) for j, c in enumerate(row) if c == "S"
         )
+        self.shelter_distances: dict[tuple[int, int], dict[tuple[int, int], int]] = {
+            shelter: self._distances_from(shelter) for shelter in self.shelters
+        }
+
+    def _distances_from(self, source: tuple[int, int]) -> dict[tuple[int, int], int]:
+        distances: dict[tuple[int, int], int] = {source: 0}
+        queue = deque([source])
+        while queue:
+            row, col = queue.popleft()
+            for b in Broadcast:
+                neighbor = (row + b.row_delta, col + b.col_delta)
+                if neighbor not in distances and not self.is_crystal(*neighbor):
+                    distances[neighbor] = distances[(row, col)] + 1
+                    queue.append(neighbor)
+        return distances
 
     def is_crystal(self, row: int, col: int) -> bool:
         return (
@@ -197,16 +227,18 @@ class Map:
 
     def broadcast_sequence(self) -> tuple[Broadcast, ...]:
         queue: list[_SearchNode] = [_SearchNode(self, self.robots)]
-        history: set[tuple[tuple[int, int], ...]] = {queue[0].robots}
+        best_cost: dict[tuple[tuple[int, int], ...], int] = {self.robots: 0}
         while queue:
             node = heapq.heappop(queue)
-            # print(f"{node.path_cost}, {node.heuristic}: {node.robots!r}")
+            if node.path_cost > best_cost[node.robots]:
+                # a cheaper path to this state was found after this node was queued
+                continue
             if node.is_goal:
                 return node.sequence()
             for s in node.successors():
-                if s.robots not in history:
+                if s.path_cost < best_cost.get(s.robots, s.path_cost + 1):
+                    best_cost[s.robots] = s.path_cost
                     heapq.heappush(queue, s)
-                    history.add(s.robots)
         raise ValueError("No solution!")
 
     @override

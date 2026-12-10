@@ -103,3 +103,47 @@ class CostMatrix[F: Hashable, T: Hashable, C: Integral | int = int]:
             self.rows[rows[k]]: (self.cols[cols[k]], self.cost_matrix[rows[k]][cols[k]])
             for k in range(len(rows))
         }
+
+    def bottleneck_assignment(self) -> dict[F, tuple[T, C]]:
+        """Assigns every row to a distinct column, minimizing the largest assigned cost.
+
+        Missing entries are never assigned.
+
+        Returns:
+            Each row's assigned column and that assignment's cost.
+
+        Raises:
+            ValueError: No assignment matches every row to a distinct column using only the
+                costs that were provided.
+        """
+        if not self.rows:
+            return {}
+        costs = self.to_np_array()
+        thresholds = np.unique(costs[costs < self.infinity])
+        # No assignment can beat the cheapest option of the row whose cheapest option is worst.
+        low = int(np.searchsorted(thresholds, costs.min(axis=1).max()))
+        high = len(thresholds)
+        best: tuple[np.ndarray, np.ndarray] | None = None
+        while low < high:
+            mid = (low + high) // 2
+            assignment = _assignment_within(costs, thresholds[mid])
+            if assignment is None:
+                low = mid + 1
+            else:
+                best = assignment
+                high = mid
+        if best is None:
+            raise ValueError(
+                f"cannot assign each of the {len(self.rows)} rows {self.rows!r} to a distinct "
+                f"column among {self.cols!r} using only the provided costs"
+            )
+        rows, cols = best
+        return {self.rows[r]: (self.cols[c], self.cost_matrix[r][c]) for r, c in zip(rows, cols)}
+
+
+def _assignment_within(costs: np.ndarray, threshold: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """Finds an assignment of every row whose costs are all at most `threshold`, if one exists."""
+    rows, cols = linear_sum_assignment(costs > threshold)
+    if len(rows) < costs.shape[0] or (costs[rows, cols] > threshold).any():
+        return None
+    return rows, cols
