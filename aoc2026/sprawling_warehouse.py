@@ -247,7 +247,13 @@ def count_location_ids(matches: list[Match[str] | None]) -> int:
     work: list[tuple[int, Literal]] = [(1, 2026)]
     history: set[tuple[int, Literal]] = set(work)
     results: set[Literal] = set()
+    i = 0
     while work:
+        i += 1
+        if i % 10000 == 0:
+            print(
+                f"Steps: (min={min(step for step, _ in work)}, max={max(step for step, _ in work)})\tResults: {len(results)}"
+            )
         step, result = work.pop()
         inst = instructions[-step]
         possibilities = inst.reverse(result)
