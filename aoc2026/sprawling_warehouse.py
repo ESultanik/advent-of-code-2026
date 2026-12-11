@@ -39,8 +39,10 @@ In the above example, running the logistics software on item number 2026 produce
 What location ID does the logistics software report for item number 2026?
 """
 
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
 from enum import Enum
+from itertools import pairwise
 from re import Match
 from typing import override
 
@@ -59,6 +61,15 @@ class Register:
 Accumulator = Register("acc")
 Literal = int
 Argument = Literal | Register
+Span = tuple[Literal, Literal]
+WeightedSpan = tuple[Literal, Literal, int]
+
+
+def nonempty(span: Span) -> Span | None:
+    lo, hi = span
+    if lo > hi:
+        return None
+    return span
 
 
 class Operator(Enum):
@@ -116,6 +127,22 @@ class Conditional:
             rhs = self.rhs
         return self.cmp.apply(lhs, rhs)
 
+    def partition(self, lo: Literal, hi: Literal) -> tuple[Span | None, Span | None]:
+        """Splits the inclusive range `[lo, hi]` by this condition.
+
+        Returns:
+            The subrange where the condition holds, then the subrange where it fails. Either one
+            is `None` if it is empty.
+        """
+        assert isinstance(self.lhs, Register), f"Expected `acc` on the left of `{self!s}`"
+        assert not isinstance(self.rhs, Register), f"Expected a literal on the right of `{self!s}`"
+        match self.cmp:
+            case Comparator.LT:
+                holds, fails = (lo, min(hi, self.rhs - 1)), (max(lo, self.rhs), hi)
+            case Comparator.GT:
+                holds, fails = (max(lo, self.rhs + 1), hi), (lo, min(hi, self.rhs))
+        return nonempty(holds), nonempty(fails)
+
     @override
     def __str__(self) -> str:
         return f"if {self.lhs!s} {self.cmp.value} {self.rhs!s}"
@@ -133,6 +160,10 @@ class Instruction:
     def apply(self, accumulator: Literal) -> Literal:
         if self.conditional is not None and not self.conditional.apply(accumulator):
             return accumulator
+        return self.transform(accumulator)
+
+    def transform(self, accumulator: Literal) -> Literal:
+        """Returns the result of this instruction's arithmetic, ignoring its conditional."""
         if isinstance(self.lhs, Register):
             lhs = accumulator
         else:
@@ -142,6 +173,32 @@ class Instruction:
         else:
             rhs = self.rhs
         return self.op.apply(lhs, rhs)
+
+    @property
+    def constant(self) -> Literal:
+        """The literal operand of this instruction's arithmetic."""
+        if isinstance(self.lhs, Register):
+            assert not isinstance(self.rhs, Register), f"Expected one literal operand in `{self!s}`"
+            return self.rhs
+        assert isinstance(self.rhs, Register), f"Expected one `acc` operand in `{self!s}`"
+        return self.lhs
+
+    def image(self, lo: Literal, hi: Literal) -> Iterator[Span]:
+        """Yields the ranges that this instruction maps the inclusive range `[lo, hi]` onto.
+
+        Each value in `[lo, hi]` is in exactly one yielded range, and each yielded range has a
+        unique preimage in `[lo, hi]`. The yielded ranges can overlap.
+        """
+        if self.conditional is None:
+            applies: Span | None = (lo, hi)
+            skipped: Span | None = None
+        else:
+            applies, skipped = self.conditional.partition(lo, hi)
+        if skipped is not None:
+            yield skipped
+        if applies is not None:
+            start, end = self.transform(applies[0]), self.transform(applies[1])
+            yield min(start, end), max(start, end)
 
     def reverse(self, result: Literal) -> frozenset[Literal]:
         """Returns the input that could have produced the given output."""
@@ -196,6 +253,53 @@ def simulate(acc: Literal, instructions: Iterable[Instruction]) -> Literal:
     return acc
 
 
+def merge(weighted: Iterable[tuple[Span, int]]) -> list[WeightedSpan]:
+    """Sums possibly overlapping weighted ranges into disjoint ones.
+
+    Args:
+        weighted: Inclusive ranges, each with a weight that applies to every value in it.
+
+    Returns:
+        Sorted, disjoint `(lo, hi, weight)` ranges with nonzero weights. Each value in `[lo, hi]`
+        has `weight` equal to the sum of the weights of the input ranges that contain it.
+    """
+    deltas: Counter[Literal] = Counter()
+    for (lo, hi), weight in weighted:
+        deltas[lo] += weight
+        deltas[hi + 1] -= weight
+    merged: list[WeightedSpan] = []
+    weight = 0
+    for start, stop in pairwise(sorted(deltas)):
+        weight += deltas[start]
+        if weight == 0:
+            continue
+        if merged and merged[-1][1] == start - 1 and merged[-1][2] == weight:
+            merged[-1] = (merged[-1][0], stop - 1, weight)
+        else:
+            merged.append((start, stop - 1, weight))
+    return merged
+
+
+def count_preimages(instructions: Sequence[Instruction], target: Literal) -> int:
+    """Counts the inputs for which `instructions` produce `target`.
+
+    This function tracks `c_k(v)`: the number of inputs that produce `v` after the first `k`
+    instructions. Each instruction moves whole ranges of values, so `c_k` is constant over a small
+    number of ranges.
+
+    Each instruction changes `|acc|` by at most the absolute value of its constant. Inputs outside
+    `[-bound, bound]` therefore cannot produce `target`, so `c_0` is 1 on that range only, which
+    keeps every range finite.
+    """
+    bound = abs(target) + sum(abs(instruction.constant) for instruction in instructions)
+    counts: list[WeightedSpan] = [(-bound, bound, 1)]
+    for instruction in instructions:
+        counts = merge(
+            (span, count) for lo, hi, count in counts for span in instruction.image(lo, hi)
+        )
+    return sum(count for lo, hi, count in counts if lo <= target <= hi)
+
+
 @example(
     """\
 acc = acc + 48 if acc < 460
@@ -243,6 +347,11 @@ How many location IDs produce item number 2026?
     r"^.*acc\s*=\s*(?P<lhs>acc|-?\d+)\s*(?P<op>[+-])\s*(?P<rhs>acc|-?\d+)(\s+if\s+acc\s*(?P<ifoper>[<>])\s*(?P<ifval>-?\d+))?$"
 )
 def count_location_ids(matches: list[Match[str] | None]) -> int:
+    return count_preimages(tuple(parse_instructions(matches)), 2026)
+
+
+def count_location_ids_by_tree_search(matches: list[Match[str] | None]) -> int:
+    """Counts location IDs by walking the tree of preimages backward from 2026."""
     instructions = tuple(parse_instructions(matches))
     work: list[tuple[int, Literal]] = [(1, 2026)]
     history: set[tuple[int, Literal]] = set(work)
