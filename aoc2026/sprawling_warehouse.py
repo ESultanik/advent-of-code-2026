@@ -143,6 +143,24 @@ class Instruction:
             rhs = self.rhs
         return self.op.apply(lhs, rhs)
 
+    def reverse(self, result: Literal) -> frozenset[Literal]:
+        """Returns the input that could have produced the given output."""
+        if isinstance(self.lhs, Register):
+            assert not isinstance(self.rhs, Register)
+            factor = [1, -1][self.op == Operator.ADD]
+            inpt = result + factor * self.rhs
+        else:
+            assert isinstance(self.rhs, Register)
+            factor = [-1, 1][self.op == Operator.ADD]
+            inpt = factor * (result - self.lhs)
+        results: list[Literal] = []
+        if self.conditional is None or self.conditional.apply(inpt):
+            results.append(inpt)
+        if self.conditional is not None and not self.conditional.apply(result):
+            # the only possible input would have failed the conditional
+            results.append(result)
+        return frozenset(results)
+
     @override
     def __str__(self) -> str:
         ret = f"{self.lhs!s} {self.op.value} {self.rhs!s}"
@@ -172,6 +190,12 @@ def parse_instructions(matches: Iterable[Match[str] | None]) -> Iterator[Instruc
         yield Instruction(lhs, Operator.parse(match["op"]), rhs, conditional)
 
 
+def simulate(acc: Literal, instructions: Iterable[Instruction]) -> Literal:
+    for instruction in instructions:
+        acc = instruction.apply(acc)
+    return acc
+
+
 @example(
     """\
 acc = acc + 48 if acc < 460
@@ -194,7 +218,48 @@ acc = acc + -359
     r"^.*acc\s*=\s*(?P<lhs>acc|-?\d+)\s*(?P<op>[+-])\s*(?P<rhs>acc|-?\d+)(\s+if\s+acc\s*(?P<ifoper>[<>])\s*(?P<ifval>-?\d+))?$"
 )
 def location_id(matches: list[Match[str] | None]) -> int:
-    acc: int = 2026
-    for inst in parse_instructions(matches):
-        acc = inst.apply(acc)
-    return acc
+    return simulate(2026, parse_instructions(matches))
+
+
+"""
+--- Part Two ---
+You and the other Elves head over to the location you identified. However, instead of finding the official North Pole hard copy of pi, you only find a book titled "Warehouse Logistics Software Operation Manual".
+
+According to the manual, someone misremembered what the logistics software actually does. Rather than taking an item number and returning its location ID, the logistics software actually takes a location ID and returns the item number of the item stored there.
+
+Location IDs are integers, but are otherwise unconstrained; they can even be negative! The Elves need the complete hard copy of pi and can't afford to miss any pieces, so you need to figure out every location ID which produces the item number of the hard copy, 2026.
+
+In the above example, there are exactly 40 location IDs which produce item number 2026:
+
+412, 415, 416, 421, 422, 423, 424, 429, 430, 433, 438, 441, 442, 447,
+448, 449, 450, 455, 456, 459, 460, 463, 464, 469, 470, 471, 472, 477,
+478, 481, 486, 489, 490, 495, 496, 497, 498, 503, 504, 507
+How many location IDs produce item number 2026?
+"""
+
+
+@challenge.next_part(result=40)
+@regex(
+    r"^.*acc\s*=\s*(?P<lhs>acc|-?\d+)\s*(?P<op>[+-])\s*(?P<rhs>acc|-?\d+)(\s+if\s+acc\s*(?P<ifoper>[<>])\s*(?P<ifval>-?\d+))?$"
+)
+def count_location_ids(matches: list[Match[str] | None]) -> int:
+    instructions = tuple(parse_instructions(matches))
+    work: list[tuple[int, Literal]] = [(1, 2026)]
+    history: set[tuple[int, Literal]] = set(work)
+    results: set[Literal] = set()
+    while work:
+        step, result = work.pop()
+        inst = instructions[-step]
+        possibilities = inst.reverse(result)
+        for possibility in possibilities:
+            assert simulate(possibility, instructions[-step:]) == 2026, (
+                f"Failed on {inst!s} with acc = {possibility}"
+            )
+            if step == len(instructions):
+                results.add(possibility)
+            else:
+                w = (step + 1, possibility)
+                if w not in history:
+                    work.append(w)
+                    history.add(w)
+    return len(results)
