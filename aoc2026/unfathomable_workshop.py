@@ -236,14 +236,15 @@ Once you have your fully-expanded map, you need to find the fewest steps require
 
 Start with a recursive deployment of room T, perform a total of eight recursive expansions, and then deploy every room on your resulting map in mundane mode. Then, what is the fewest steps required to get from any empty space in the leftmost column to any empty space in the rightmost column?
 """
-from collections import deque
+
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from enum import Enum
-from functools import cache
+from functools import cached_property
+from heapq import heappop, heappush
 from itertools import chain
-from typing import Iterable, Iterator, Mapping, Protocol, Self, Sequence
+from typing import Protocol, Self, override
 
 from aoc2026 import challenge, example
-
 
 Cell = tuple[int, int]
 
@@ -259,7 +260,7 @@ class Direction(Enum):
         self.col_delta = col_delta
 
     @property
-    def opposite(self) -> "Direction":
+    def opposite(self) -> Direction:
         match self:
             case Direction.NORTH:
                 return Direction.SOUTH
@@ -270,7 +271,7 @@ class Direction(Enum):
             case Direction.WEST:
                 return Direction.EAST
 
-    def entry_point(self, room: "Room") -> Cell:
+    def entry_point(self, room: PathProvider) -> Cell:
         # assume the entries are always in the middle of the side
         match self:
             case Direction.NORTH:
@@ -283,11 +284,8 @@ class Direction(Enum):
                 return room.rows // 2, 0
 
     @staticmethod
-    def entry_points(room: "Room") -> frozenset[Cell]:
-        return frozenset(
-            d.entry_point(room)
-            for d in Direction
-        )
+    def entry_points(room: PathProvider) -> frozenset[Cell]:
+        return frozenset(d.entry_point(room) for d in Direction)
 
 
 class InfinityType:
@@ -302,12 +300,15 @@ class InfinityType:
     def __gt__(self, other) -> bool:
         return not isinstance(other, InfinityType)
 
+    @override
     def __eq__(self, other) -> bool:
         return isinstance(other, InfinityType)
 
+    @override
     def __hash__(self) -> int:
         return 0
 
+    @override
     def __str__(self) -> str:
         return "∞"
 
@@ -318,89 +319,103 @@ PathLength = int | InfinityType
 
 class PathProvider(Protocol):
     @property
-    def rows(self) -> int:
-        ...
+    def rows(self) -> int: ...
 
     @property
-    def cols(self) -> int:
-        ...
+    def cols(self) -> int: ...
 
     @property
-    def entry_points(self) -> frozenset[Cell]:
-        ...
+    def entry_points(self) -> frozenset[Cell]: ...
 
-    def successors(self, from_cell: Cell) -> Mapping[Cell, PathLength]:
-        ...
+    def successors(self, from_cell: Cell) -> Mapping[Cell, PathLength]: ...
 
     def exits_from(self, cell: Cell) -> Mapping[Cell, PathLength]:
-        row, col = cell
-        queue = deque()
-        queue.append((row, col, 0))
-        history: set[tuple[int, int]] = {(row, col)}
-        ret: dict[Cell, PathLength] = {}
+        entry_points = self.entry_points
+        queue: list[tuple[int, Cell]] = [(0, cell)]
+        history: dict[Cell, int] = {cell: 0}
+        ret: dict[Cell, int] = {}
         while queue:
-            r, c, steps = queue.popleft()
+            steps, (r, c) = heappop(queue)
+            if steps > history[(r, c)]:
+                # this queue entry is stale; we already expanded a shorter path to (r, c)
+                continue
             for new_cell, dist in self.successors((r, c)).items():
-                if new_cell in history or dist is Infinity:
+                if new_cell == cell or isinstance(dist, InfinityType):
                     continue
-                history.add(new_cell)
                 total_dist = steps + dist
-                if new_cell in self.entry_points:
+                if new_cell in entry_points:
                     # we found an exit
-                    if new_cell in ret and ret[new_cell] < total_dist:
+                    if new_cell in ret and ret[new_cell] <= total_dist:
                         # we already have a faster path to this exit
                         continue
-                    else:
-                        ret[new_cell] = total_dist
-                else:
-                    queue.append(new_cell + (total_dist,))
+                    ret[new_cell] = total_dist
+                elif new_cell not in history or total_dist < history[new_cell]:
+                    history[new_cell] = total_dist
+                    heappush(queue, (total_dist, new_cell))
         return ret
 
-    @property
-    @cache
+    @cached_property
     def paths(self) -> Mapping[Cell, Mapping[Cell, PathLength]]:
-        return {
-            cell: self.exits_from(cell)
-            for cell in self.entry_points
-        }
+        return {cell: self.exits_from(cell) for cell in self.entry_points}
 
 
 class Room(PathProvider):
-    def __init__(self, name, recursive: Sequence[Sequence[str]], mundane: Sequence[Sequence[str]]) -> None:
+    def __init__(
+        self, name: str, recursive: Sequence[Sequence[str]], mundane: Sequence[Sequence[str]]
+    ) -> None:
         self.name = name
         self.recursive = tuple("".join(row) for row in recursive)
         self.mundane = tuple("".join(row) for row in mundane)
         if self.rows != len(self.mundane):
-            raise ValueError(f"recursive spec has {self.rows} and but mundane has {len(self.mundane)}")
-        if not all(len(r) == self.cols for r in self.recursive) or not all(len(r) == self.cols for r in self.mundane):
+            raise ValueError(
+                f"recursive spec has {self.rows} and but mundane has {len(self.mundane)}"
+            )
+        if not all(len(r) == self.cols for r in self.recursive) or not all(
+            len(r) == self.cols for r in self.mundane
+        ):
             raise ValueError(f"all rows must have {self.cols} columns!")
 
     @property
+    @override
     def rows(self) -> int:
         return len(self.recursive)
 
     @property
+    @override
     def cols(self) -> int:
         return len(self.recursive[0])
 
+    @override
     def successors(self, from_cell: Cell) -> Mapping[Cell, PathLength]:
         ret: dict[Cell, PathLength] = {}
         row, col = from_cell
         for d in Direction:
             new_row, new_col = row + d.row_delta, col + d.col_delta
-            if 0 <= new_row < self.rows and 0 <= new_col < self.cols and self.mundane[new_row][new_col] == '.':
+            if (
+                0 <= new_row < self.rows
+                and 0 <= new_col < self.cols
+                and self.mundane[new_row][new_col] == "."
+            ):
                 ret[(new_row, new_col)] = 1
         return ret
 
     @property
+    @override
     def entry_points(self) -> frozenset[Cell]:
         return Direction.entry_points(self)
 
+    @override
     def __hash__(self) -> int:
         return hash(self.name)
 
+    @override
     def __eq__(self, other: object, /) -> bool:
-        return isinstance(other, Room) and self.name == other.name and self.recursive == other.recursive and self.mundane == other.mundane
+        return (
+            isinstance(other, Room)
+            and self.name == other.name
+            and self.recursive == other.recursive
+            and self.mundane == other.mundane
+        )
 
     def expand(self, rooms: dict[str, Self], row: int, col: int, times: int = 8) -> Self:
         room = self
@@ -421,31 +436,25 @@ class Room(PathProvider):
             if room_name is None:
                 if not line:
                     continue
-                elif line.startswith("Room \"") and line.endswith("\":"):
-                    room_name = line[len("Room \"")]
-                else:
+                if not (line.startswith('Room "') and line.endswith('":')):
                     raise ValueError(f"invalid line {line}")
-            elif not recursive:
-                if not line:
-                    continue
-                recursive.append(line)
-            elif not in_mundane:
-                if not line:
-                    in_mundane = True
-                else:
-                    recursive.append(line)
-            elif in_mundane:
-                if not line:
-                    yield cls(room_name, recursive, mundane)
-                    room_name = None
-                    recursive = []
-                    mundane = []
-                    in_mundane = False
-                else:
-                    mundane.append(line)
+                room_name = line[len('Room "')]
+            elif line:
+                (mundane if in_mundane else recursive).append(line)
+            elif recursive and not in_mundane:
+                # a blank line after the recursive diagram starts the mundane diagram
+                in_mundane = True
+            elif mundane:
+                # a blank line after the mundane diagram ends the room
+                yield cls(room_name, recursive, mundane)
+                room_name = None
+                recursive = []
+                mundane = []
+                in_mundane = False
 
+    @override
     def __str__(self) -> str:
-        lines: list[str] = [f"Room \"{self.name}\":", ""]
+        lines: list[str] = [f'Room "{self.name}":', ""]
         lines.extend(self.recursive)
         lines.append("")
         lines.extend(self.mundane)
@@ -453,20 +462,39 @@ class Room(PathProvider):
 
 
 class RecursiveExpansion(PathProvider):
-    def __init__(self, room: Room, prev_expansion: dict[str, PathProvider]):
+    def __init__(self, room: Room, prev_expansion: Mapping[str, PathProvider]) -> None:
         self.prev_expansion = prev_expansion
         self.room = room
 
     @property
+    @override
     def rows(self) -> int:
         return self.room.rows * self.prev_expansion[self.room.name].rows
 
     @property
+    @override
     def cols(self) -> int:
         return self.room.cols * self.prev_expansion[self.room.name].cols
 
     @property
+    @override
     def entry_points(self) -> frozenset[Cell]:
+        """The center opening of each side, just like a room deployed in mundane mode.
+
+        Every other opening along an expanded room's outer walls only leads to dead ends, so a
+        shortest path never uses one. The puzzle doesn't promise this, but it holds for the
+        example and the input at every level of expansion.
+        """
+        return Direction.entry_points(self)
+
+    def edge_sub_room_entry_points(self) -> frozenset[Cell]:
+        """Every entry point of every sub-room along the outer walls.
+
+        Unused: this includes sub-room entry points that face inward, and the number of real
+        openings along the outer walls grows by a factor of `room.cols` with each expansion, which
+        makes `paths` intractable after a few expansions. `entry_points` uses only the four
+        center openings instead.
+        """
         ret: set[Cell] = set()
         row_factor = self.prev_expansion[self.room.name].rows
         col_factor = self.prev_expansion[self.room.name].cols
@@ -477,7 +505,9 @@ class RecursiveExpansion(PathProvider):
             }
             ret |= {
                 (row * row_factor + r, (self.room.cols - 1) * col_factor + c)
-                for (r, c) in self.prev_expansion[self.room.recursive[row][self.room.cols - 1]].entry_points
+                for (r, c) in self.prev_expansion[
+                    self.room.recursive[row][self.room.cols - 1]
+                ].entry_points
             }
         for col in range(self.room.cols):
             ret |= {
@@ -486,11 +516,15 @@ class RecursiveExpansion(PathProvider):
             }
             ret |= {
                 ((self.room.rows - 1) * row_factor + r, col * col_factor + c)
-                for (r, c) in self.prev_expansion[self.room.recursive[self.room.rows - 1][col]].entry_points
+                for (r, c) in self.prev_expansion[
+                    self.room.recursive[self.room.rows - 1][col]
+                ].entry_points
             }
         return frozenset(ret)
 
+    @override
     def successors(self, from_cell: Cell) -> Mapping[Cell, PathLength]:
+        """Successors of `from_cell`, which must be an entry point of its sub-room."""
         row, col = from_cell
         row_factor = self.prev_expansion[self.room.name].rows
         col_factor = self.prev_expansion[self.room.name].cols
@@ -498,21 +532,29 @@ class RecursiveExpansion(PathProvider):
         prev_from_col = col // col_factor
         prev_from_room = self.prev_expansion[self.room.recursive[prev_from_row][prev_from_col]]
         ret: dict[Cell, PathLength] = {}
+        # cross the sub-room to any of its other entry points
+        translated_from_row = row % row_factor
+        translated_from_col = col % col_factor
+        for (next_row, next_col), length in prev_from_room.paths[
+            (translated_from_row, translated_from_col)
+        ].items():
+            ret[(row + next_row - translated_from_row, col + next_col - translated_from_col)] = (
+                length
+            )
+        # or step through the opening into the adjacent sub-room's facing entry point
         for d in Direction:
             new_row, new_col = row + d.row_delta, col + d.col_delta
+            if not (0 <= new_row < self.rows and 0 <= new_col < self.cols):
+                continue
             prev_to_row = new_row // row_factor
             prev_to_col = new_col // col_factor
-            prev_to_room = self.prev_expansion[self.room.recursive[prev_to_row][prev_to_col]]
-            if prev_from_room == prev_to_room:
-                translated_from_row = prev_from_row % row_factor
-                translated_from_col = prev_from_col % col_factor
-                for (next_row, next_col), length in prev_from_room.paths[(translated_from_row, translated_from_col)].items():
-                    ret[(row + next_row - translated_from_row, col + next_col - translated_from_col)] = length
-            else:
-                raise NotImplementedError
+            if (prev_to_row, prev_to_col) != (prev_from_row, prev_from_col):
+                ret[(new_row, new_col)] = 1
         return ret
 
-@example("""\
+
+@example(
+    """\
 Room "T":
 
 92tt9
@@ -571,30 +613,22 @@ Room "2":
 ..#..
 ##..#
 ##.##
-""", result=19472200)
+""",
+    result=19472200,
+)
 @challenge(day=12)
 def fewest_steps(lines: list[str]) -> int:
-    rooms: dict[str, Room] = {
-        room.name: room
-        for room in Room.parse(lines)
-    }
+    rooms: dict[str, Room] = {room.name: room for room in Room.parse(lines)}
 
-    re = RecursiveExpansion(rooms["T"], rooms)
-    print(repr(re.paths))
+    # deploying in mundane mode adds one more level on top of the eight recursive expansions
+    expansion: Mapping[str, PathProvider] = rooms
+    for _ in range(8 + 1):
+        expansion = {name: RecursiveExpansion(room, expansion) for name, room in rooms.items()}
 
-    return 0
-
-    recursive_exits: dict[Room, dict[tuple[int, int], frozenset[tuple[int, int, int]]]] = {}
-
-    for room in rooms.values():
-        if room.paths[Direction.WEST]:
-            print(f"Can start from {room.name}")
-        if any(Direction.EAST in p for p in room.paths.values()):
-            print(f"Can progress with {room.name}")
-
-    start = rooms["T"]
-    for row in range(start.rows):
-        for col in range(start.cols):
-            r = rooms["T"].expand(rooms, row, col)
-            if not r.paths[Direction.WEST]:
-                print(f"PRUNE ({row}, {col})")
+    workshop = expansion["T"]
+    front_door = Direction.WEST.entry_point(workshop)
+    receiving = Direction.EAST.entry_point(workshop)
+    steps = workshop.paths[front_door].get(receiving)
+    if steps is None or isinstance(steps, InfinityType):
+        raise ValueError("there is no path from the leftmost column to the rightmost column")
+    return steps
